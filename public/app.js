@@ -1080,6 +1080,9 @@ function firstName(id) {
   return clash && parts[1] ? `${parts[0]} ${parts[1][0]}.` : parts[0];
 }
 const signed = x => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}`;
+// A folded "What does this mean?" box under each part of the Dream team page.
+const explainBox = (title, body) => `<details class="fold-sec chem-explain"><summary>${title}</summary>${body}</details>`;
+const choose = (n, k) => { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return Math.round(r); };
 function chemistryScreen() {
   if (history === null) { ensureHistory(); return `<div class="card"><h2>Dream team</h2><p class="hint">Loading…</p></div>`; }
   const c = getChemistry();
@@ -1115,22 +1118,45 @@ function chemistryScreen() {
       <p class="hint">Who makes the best seven, and who clicks with whom — worked out from ${model.games} games with teams and a score. Regulars only (${logic.CHEM_MIN_GAMES}+ games).</p>
       ${squadCard(squads[0])}
       <p class="small">Rated <b>${signed(squads[0].rating)}</b> goals a game better than an average side. Picked by checking every possible seven, not by guessing.</p>
+      ${explainBox('What does this mean?', `
+        <p class="small"><b>The dream team</b> is the seven players who, on past results, would be expected to beat other sides by the most.</p>
+        <p class="small"><b>"${signed(squads[0].rating)} goals a game"</b> is how many goals this seven would be expected to win by, on average, against a side of seven ordinary players. Ordinary here means an average of everyone who's played.</p>
+        <p class="small"><b>How it's chosen:</b> there are ${c.regulars.length} regulars, and ${choose(c.regulars.length, 7).toLocaleString('en-GB')} different ways to pick seven of them. The page rates every one of those sevens and shows the highest-rated. Nobody chooses the team by hand. Most of a side's rating comes from how much each player adds, plus a small bonus or penalty for how well its players have done together. "How it's worked out", at the bottom, gives the details.</p>
+        <p class="small"><b>Who counts:</b> only regulars, meaning anyone with ${logic.CHEM_MIN_GAMES} or more games that have teams and a score. That's so a newcomer who played once and won big doesn't sneak in.</p>
+        <p class="small"><b>It updates itself.</b> It's worked out afresh from all the results each time the page opens, so every new result can change it.</p>`)}
     </div>
     <div class="card">
       <h2>The network</h2>
       <p class="hint">Lines join teammates whose sides did better together than you'd expect from each of them alone — thicker is stronger. The dream team is in green.</p>
       <svg class="chem-net" viewBox="0 0 1000 1000" role="img" aria-label="Network of player partnerships">${edges}${nodes}</svg>
       ${panel}
+      ${explainBox('How to read the network', `
+        <p class="small"><b>Each dot is a regular.</b> Bigger dots have played more games. <span class="chem-key" style="background:var(--green)"></span><b>Green</b> dots are the dream team, and <span class="chem-key" style="background:#b9b3a6"></span><b>grey</b> dots are everyone else.</p>
+        <p class="small"><b>A line between two players</b> means their side has done better when they were teammates than you'd expect from each of them on their own. In other words, they seem to click. Only pairs with ${logic.CHEM_MIN_TOGETHER}+ games together get a line, and only when they've done better together, never worse. Each player's single best partnership is always drawn, plus the strongest ones overall.</p>
+        <p class="small"><b>Thicker lines</b> are stronger partnerships. <b>Players drawn close together</b> are pulled in by their lines, so tight clusters are groups who've done well together. Where a dot sits on the page has no other meaning: top or bottom, left or right, isn't better or worse.</p>
+        <p class="small"><b>Tap a player</b> to light up their lines and see who they click with best: the extra goals a game when they're together, and how many games that's based on. Tap again, or <i>Clear</i>, to go back.</p>
+        <p class="small">A player with no line just hasn't played ${logic.CHEM_MIN_TOGETHER} games with anyone they've clicked with yet. It doesn't mean they play badly with others.</p>`)}
     </div>
     <div class="card">
       <h2>Strongest partnerships</h2>
       <p class="hint">Goals a game better than expected when they're on the same side. Pairs with ${logic.CHEM_MIN_TOGETHER}+ games together.</p>
       <div class="pay-list">${pairRows}</div>
-      <details class="fold-sec"><summary>How it's worked out</summary>
-        <p class="small"><b>1. How much each player adds.</b> Every game's goal difference is explained by who was on each side, fitted over all games at once (a ridge regression — the "adjusted plus-minus" used in basketball and ice hockey). It allows for who you played with and against, and players with only a few games are pulled towards average, so one big night doesn't make a star.</p>
-        <p class="small"><b>2. Chemistry.</b> For each pair, how much better their side did than those individual numbers predicted, over the games they were teammates — pulled towards zero if that's only a handful.</p>
-        <p class="small"><b>3. The dream team.</b> A side's rating is its players' numbers added up, plus its pairs' average chemistry. Every possible seven from the regulars is checked and the best one wins — so it's the best seven by this measure, exactly, not a guess.</p>
-        <p class="small">It's only as good as the data. A few dozen games is enough to spot who makes a side better, but chemistry is more of a hint than proof — two players who are nearly always picked together can't be told apart from two good players. The numbers will settle as more games are played.</p>
+      ${explainBox('What do the numbers mean?', (() => {
+        const t = links[0];
+        const eg = t ? `<p class="small"><b>For example,</b> ${esc(firstName(t.a))} &amp; ${esc(firstName(t.b))} have ${signed(t.chem)}: over their ${t.games} games as teammates (${t.wins} won, ${t.draws} drawn, ${t.losses} lost), their side did about ${Math.abs(t.chem).toFixed(1)} goals a game better than you'd predict from the two of them separately.</p>` : '';
+        return `<p class="small"><b>The number on the right</b> (e.g. +0.6) is extra goals a game. When this pair are on the same side, their team has finished about that many goals better off than you'd expect from how good each of them is on their own. It's the "together bonus" on top of their individual quality.</p>
+        ${eg}
+        <p class="small"><b>W D L</b> is their record as teammates: games won, drawn and lost. It's there for interest. The bonus doesn't come from wins alone, because a pair of strong players will win a lot anyway. The question is whether they win by more than their quality suggests.</p>
+        <p class="small"><b>Why ${logic.CHEM_MIN_TOGETHER}+ games?</b> Two or three games together is mostly luck. With fewer games, the number is also pulled towards zero, so a pair needs a solid run together to show a big bonus.</p>`;
+      })())}
+      <details class="fold-sec chem-explain"><summary>How it's worked out, step by step</summary>
+        <p class="small"><b>What goes in.</b> Every played game with both teams and a final score: ${model.games} so far. Nothing else counts, not goals scored, ratings or loyalty. Just who played on which side and the result.</p>
+        <p class="small"><b>Step 1: how much each player adds.</b> Suppose every player is worth some number of goals a game to whichever side they're on. Add up the numbers on bibs, take away the non-bibs, and that should roughly match the final score difference. The page finds the set of numbers that fits all ${model.games} games best at once. Because it uses every game together, it accounts for who you played with and against. Scoring lots in a game full of strong teammates counts for less than winning with a weaker side. This is the "adjusted plus-minus" method used to rate players in basketball and ice hockey.</p>
+        <p class="small"><b>Being fair to people with few games.</b> Everyone starts at average (0), and their number only moves away from 0 as the evidence builds up. One big night doesn't make a star, and one bad night doesn't sink anyone. (Statisticians call this "ridge regression".) Individual numbers aren't shown on this page. They only feed into the dream team.</p>
+        <p class="small"><b>Step 2: chemistry.</b> For every game, compare the real score with what step 1 predicted. Whatever's left over is the surprise. For each pair of teammates, add up the surprises from the games they played together and divide by those games plus ${logic.CHEM_SHRINK}. The extra ${logic.CHEM_SHRINK} pulls small samples towards zero. A positive number means their sides kept doing better than expected when they were together.</p>
+        <p class="small"><b>Step 3: rate a side.</b> A side's rating is its seven players' numbers from step 1 added up, plus the average chemistry of all the pairs within it. The result is in goals a game against an average side.</p>
+        <p class="small"><b>Step 4: find the best seven.</b> Rate every possible seven from the regulars (${choose(c.regulars.length, 7).toLocaleString('en-GB')} of them) and keep the highest. That makes it the best seven by this measure exactly, not a guess or a shortcut.</p>
+        <p class="small"><b>How sure can we be?</b> When this was tested by working the dream team out again with each game left out in turn, most of the seven came back nearly every time, so the top of the list is fairly settled. Chemistry is shakier: two players who are nearly always picked together look much the same as two good players. Treat partnerships as a fun hint rather than proof. All of it settles down as more games are played.</p>
       </details>
     </div>`;
 }
