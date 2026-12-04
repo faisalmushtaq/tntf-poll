@@ -58,8 +58,10 @@ you exactly where you were.
   possible split of the squad and picks the one with the smallest predicted
   goal difference; press again for another equally fair option. Each player's
   strength blends the results (as on Dream team) with your private ability
-  ratings — results count for more the more games someone has (half and half
-  at 10 games), so new players and guests lean on your ratings. Organiser →
+  ratings and their goals per game (only games where goals were logged; never
+  more than half of the ratings side) — results count for more the more games
+  someone has (half and half at 10 games), so new players and guests lean on
+  your ratings and goals. Goals are used for fair teams only, not Dream team. Organiser →
   Players → *Abilities for fair teams* shows each player's numbers.
 - **Join / You** — one nav slot: **Join** (onboarding) when signed out, your
   **You** profile (attendance, games, record, history, notifications, account)

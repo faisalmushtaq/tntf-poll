@@ -1470,31 +1470,64 @@ export function bestPartners(model, id, candidates, { n = 3, minTogether = 3 } =
     .sort((x, y) => y.chem - x.chem).slice(0, n);
 }
 
-// --- fair teams: results + the organiser's ability ratings ------------------
-// A player's strength, in goals a game, blends two views:
-//   • results — their impact from chemistryModel (what actually happened), and
+// --- fair teams: results + the organiser's ability ratings + goals ------------
+// A player's strength, in goals a game, blends:
+//   • results — their impact from chemistryModel (what actually happened);
 //   • ability — the organiser's private ratings (attrOverall), put on the same
 //     scale (how many spreads above or below the roster's average, times the
-//     spread of impacts).
-// The more games someone has, the more their results count:
+//     spread of impacts); and
+//   • scoring — their goals per game, over the games where goals were logged
+//     (so an unrecorded night doesn't count against anyone), on the same scale.
+// Scoring shares the "before the results are in" side with the ratings, and
+// counts for more the more logged games there are, up to half of it:
+//   weight on scoring (within that side) = ½ × logged ÷ (logged + FAIR_GOALS_TRUST).
+// Then the results take over as games pile up:
 //   weight on results = games ÷ (games + FAIR_TRUST_GAMES).
-// New players and guests lean on their ratings; regulars on their results.
+// So new players lean on ratings (and goals, once a few are logged), regulars
+// on their results. Used for fair teams only — never on the Dream team page.
 export const FAIR_TRUST_GAMES = 10;
-export function playerStrengths(model, playersById = {}, ids = [], { trust = FAIR_TRUST_GAMES } = {}) {
+export const FAIR_GOALS_TRUST = 5;
+
+// Goals per game for each player, counting only games where somebody's goals
+// were logged (official or self-entered).
+export function goalRates(games = []) {
+  const out = {};
+  for (const g of games || []) {
+    if (!g || g.status !== 'completed' || !g.teams) continue;
+    const scorers = gameScorers(g);
+    if (!scorers.length) continue;
+    const goals = Object.fromEntries(scorers);
+    for (const id of new Set([...(g.teams.bibs || []), ...(g.teams.nonbibs || [])])) {
+      const r = (out[id] ||= { goals: 0, logged: 0 });
+      r.goals += goals[id] || 0; r.logged++;
+    }
+  }
+  for (const r of Object.values(out)) r.perGame = r.logged ? r.goals / r.logged : 0;
+  return out;
+}
+
+export function playerStrengths(model, playersById = {}, ids = [], { trust = FAIR_TRUST_GAMES, goals = null, goalsTrust = FAIR_GOALS_TRUST } = {}) {
   const sd = xs => { const m = xs.reduce((s, x) => s + x, 0) / (xs.length || 1); return { m, s: Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length || 1)) || 1 }; };
   const rated = Object.values(playersById).filter(p => p && !p.guest);
   const ab = sd(rated.map(p => attrOverall(p)));
   const regulars = (model?.ids || []).filter(id => (model.played[id] || 0) >= CHEM_MIN_GAMES);
   const im = sd(regulars.map(id => model.impact[id]));
   const scale = regulars.length >= 3 ? im.s : 1;
+  // Goals per game, on the same scale — among players with a few logged games.
+  const gr = goals || {};
+  const gs = sd(Object.values(gr).filter(r => r.logged >= 3).map(r => r.perGame));
   const out = {};
   for (const id of ids) {
     const p = playersById[id];
     const ability = ((attrOverall(p) - ab.m) / ab.s) * scale;
+    const logged = gr[id]?.logged || 0;
+    const scoring = logged ? ((gr[id].perGame - gs.m) / gs.s) * scale : 0;
+    const gw = 0.5 * logged / (logged + goalsTrust);
+    const prior = (1 - gw) * ability + gw * scoring;
     const games = model?.played?.[id] || 0;
     const w = games / (games + trust);
     const results = model?.impact?.[id] || 0;
-    out[id] = { strength: w * results + (1 - w) * ability, results, ability, games, weight: w };
+    out[id] = { strength: w * results + (1 - w) * prior, results, ability, scoring, goalsPerGame: gr[id]?.perGame ?? null, logged, games, weight: w };
   }
   return out;
 }

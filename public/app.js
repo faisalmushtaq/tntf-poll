@@ -1921,10 +1921,12 @@ function accountsCard() {
 // Each player's strength blends what the results say (Dream team model) with
 // the organiser's ratings — results count for more the more games someone has.
 // Guests have no record and no ratings, so they count as average.
+let goalRatesCache = null, goalRatesFor = null;
 function lineupStrengths(ids) {
   const c = history ? getChemistry() : null;
   const players = { ...state.playersById, ...Object.fromEntries(Object.entries(lineupGuests || {}).map(([id, name]) => [id, { id, name, guest: true, attrs: {} }])) };
-  return { model: c ? c.model : null, strengths: logic.playerStrengths(c ? c.model : null, players, ids) };
+  if (history && goalRatesFor !== history) { goalRatesCache = logic.goalRates(history); goalRatesFor = history; }
+  return { model: c ? c.model : null, strengths: logic.playerStrengths(c ? c.model : null, players, ids, { goals: history ? goalRatesCache : null }) };
 }
 function abilitiesCard() {
   if (history === null) { ensureHistory(); return ''; }
@@ -1933,10 +1935,10 @@ function abilitiesCard() {
   const rows = state.roster.filter(p => strengths[p.id].games > 0 || p.attrs)
     .sort((a, b) => strengths[b.id].strength - strengths[a.id].strength)
     .map(p => { const x = strengths[p.id];
-      return `<div class="pay-line"><span class="pay-name">${esc(p.name)}</span><span class="small">results ${x.games ? signed(x.results) : '—'} (${x.games} games) · ratings ${signed(x.ability)} → <b>${signed(x.strength)}</b></span></div>`; }).join('');
+      return `<div class="pay-line"><span class="pay-name">${esc(p.name)}</span><span class="small">results ${x.games ? signed(x.results) : '—'} (${x.games} games) · ratings ${signed(x.ability)} · goals ${x.logged ? `${x.goalsPerGame.toFixed(1)}/game (${x.logged} logged)` : '—'} → <b>${signed(x.strength)}</b></span></div>`; }).join('');
   return `<div class="card">
     <h2>${ICON('icon-lock', 'head-ico')}Abilities for fair teams</h2>
-    <p class="hint">Only you see these. Each player's strength in goals a game, blending what the results say (as on the Dream team page) with your ratings above. Results count for more the more games someone has — at ${logic.FAIR_TRUST_GAMES} games it's half and half — so new players lean on your ratings and regulars on how games actually went.</p>
+    <p class="hint">Only you see these. Each player's strength in goals a game, blending what the results say (as on the Dream team page) with your ratings above and their goals per game (only games where goals were logged). Results count for more the more games someone has — at ${logic.FAIR_TRUST_GAMES} games it's half and half — so new players lean on your ratings and goals, and regulars on how games actually went. Goals never count for more than half of the ratings side. Used for fair teams only.</p>
     <div class="pay-list">${rows || '<div class="empty">No players yet.</div>'}</div>
   </div>`;
 }
@@ -2060,7 +2062,7 @@ function lineupBuilderCard(g) {
     <h2>Team builder ${finalisedTag}</h2>
     <p class="hint">Suggest fair teams, then tap a player (or drag on a computer) to switch sides. Predicted gap: <b>${diff.toFixed(1)} goals</b>. Publish to show the teams on This Week — you can keep tweaking after.</p>
     <button class="btn-ghost" onclick="autoBalance()">${fairLabel}</button>
-    <p class="small" style="margin-top:6px">Each number is a player's strength in goals a game — what the results say blended with your ratings (Players → Abilities for fair teams). Every possible split is checked; ask again for another equally fair one.</p>
+    <p class="small" style="margin-top:6px">Each number is a player's strength in goals a game — what the results say blended with your ratings and their goals per game (Players → Abilities for fair teams). Every possible split is checked; ask again for another equally fair one.</p>
     <div class="teams-grid build mt">${column('bibs', 'Bibs', 'bibs')}${column('nonbibs', 'Non-bibs', 'nonbibs')}</div>
     <div class="section-title">Add a player</div>
     <p class="hint" style="margin-top:-2px">Someone reply on WhatsApp but not the poll? Pull anyone from the squad straight into the teams. Tap the <b>×</b> on a player to take them out.</p>
