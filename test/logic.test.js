@@ -1288,4 +1288,23 @@ console.log('\nFair teams');
   ok('handles tiny groups', logic.fairTeams(['a'], st, m)[0].bibs.length === 1);
 }
 
+console.log('\nFair teams: goals per game');
+{
+  const g = (bibs, nonbibs, goals) => ({ status: 'completed', teams: { bibs, nonbibs }, scores: { bibs: 2, nonbibs: 2 }, goals });
+  const games = [g(['a', 'b'], ['c', 'd'], { a: 2 }), g(['a', 'c'], ['b', 'd'], { a: 1, c: 1 }), g(['a', 'd'], ['b', 'c'], {}), g(['a', 'b'], ['c', 'd'], { a: 3 })];
+  const r = logic.goalRates(games);
+  ok('only games with goals logged count', r.a.logged === 3 && r.a.goals === 6 && r.a.perGame === 2);
+  ok('…and a blank game doesn\'t count against anyone', r.d.logged === 3 && r.d.goals === 0);
+  const players = { a: { id: 'a', name: 'A' }, b: { id: 'b', name: 'B' }, c: { id: 'c', name: 'C' }, d: { id: 'd', name: 'D' } };
+  const st = logic.playerStrengths(null, players, ['a', 'b', 'c', 'd'], { goals: r });
+  ok('with no results yet, the scorer rates higher', st.a.strength > st.b.strength && st.a.strength > st.d.strength);
+  const none = logic.playerStrengths(null, players, ['a', 'b'], {});
+  ok('without goals data, nothing changes', none.a.strength === none.b.strength);
+  // Goals can't outweigh the ratings: at most half the pre-results side.
+  const many = { a: { goals: 100, logged: 1000, perGame: 0.1 }, b: { goals: 3000, logged: 1000, perGame: 3 }, c: { goals: 1000, logged: 1000, perGame: 1 } };
+  const rated = { a: { id: 'a', attrs: { fitness: 20, skill: 20, strength: 20, speed: 20 } }, b: { id: 'b', attrs: { fitness: 0, skill: 0, strength: 0, speed: 0 } }, c: { id: 'c', attrs: {} } };
+  const st2 = logic.playerStrengths(null, rated, ['a', 'b'], { goals: many });
+  ok('goals never outweigh the organiser\'s ratings', st2.a.strength >= st2.b.strength - 1e-9);
+}
+
 console.log(`\n${pass} checks passed ✅`);
