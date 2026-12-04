@@ -1220,4 +1220,43 @@ console.log('\n"We\'re short" call-out');
   ok('has its own notification setting', logic.NOTIFY_KINDS.some(k => k.key === 'short') && logic.notifyChannelsFor({}, 'short').email);
 }
 
+console.log('\nDream team & chemistry');
+{
+  // 12 players over 40 made-up games. 'a' is a star (her side scores 3 more);
+  // 'b' and 'c' click (+2 when together); everyone else is average.
+  const ids = 'abcdefghijkl'.split('');
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const games = [];
+  for (let g = 0; g < 40; g++) {
+    const sh = [...ids].sort(() => rnd() - 0.5), A = sh.slice(0, 6), B = sh.slice(6);
+    const val = T => (T.includes('a') ? 3 : 0) + (T.includes('b') && T.includes('c') ? 2 : 0);
+    const gd = val(A) - val(B);
+    games.push({ status: 'completed', teams: { bibs: A, nonbibs: B }, scores: { bibs: 3 + Math.max(0, gd), nonbibs: 3 + Math.max(0, -gd) } });
+  }
+  games.push({ status: 'open', teams: { bibs: ['a'], nonbibs: ['b'] }, scores: { bibs: 9, nonbibs: 0 } }); // not played: ignored
+  const m = logic.chemistryModel(games);
+  ok('uses played games only', m.games === 40);
+  ok('the star has the biggest impact', ids.every(id => id === 'a' || m.impact.a > m.impact[id]));
+  ok('a pair whose side did better than expected has positive chemistry', m.chem('b', 'c') > 0);
+  // Two average players who lose every game they're paired: negative chemistry.
+  const flop = [...games, ...Array.from({ length: 6 }, () => ({ status: 'completed', teams: { bibs: ['k', 'l', 'd'], nonbibs: ['e', 'f', 'g'] }, scores: { bibs: 0, nonbibs: 4 } }))];
+  ok('…and a pair that keeps losing together, negative', logic.chemistryModel(flop).chem('k', 'l') < 0);
+  const best = logic.bestSquad(m, ids, 4);
+  ok('dream four includes the star and the pair', ['a', 'b', 'c'].every(id => best.squad.includes(id)));
+  // exhaustive check: no other four rates higher
+  let brute = -Infinity;
+  const combos = (arr, k, start = 0, cur = []) => { if (cur.length === k) { brute = Math.max(brute, logic.squadRating(m, cur)); return; } for (let i = start; i < arr.length; i++) combos(arr, k, i + 1, [...cur, arr[i]]); };
+  combos(ids, 4);
+  ok('best squad is the true optimum', Math.abs(brute - best.rating) < 1e-9);
+  const squads = logic.chemistrySquads(m, ids, 5);
+  ok('every player gets exactly one squad', squads.flatMap(s => s.squad).sort().join() === [...ids].sort().join());
+  ok('…dream team first, of the full size', squads[0].squad.length === 5 && squads[0].rating >= squads[1].rating);
+  ok('…a leftover of under 3 joins the last squad', squads.every(s => s.squad.length >= 3));
+  const links = logic.chemistryLinks(m, ids, { top: 3 });
+  ok('links: everyone with a positive partnership is joined', ids.every(id => links.some(l => l.a === id || l.b === id) || !Object.values(m.pairs).some(p => (p.a === id || p.b === id) && p.chem > 0 && p.games >= 3)));
+  const bp = logic.bestPartners(m, 'b', ids);
+  ok('best partners: positive, strongest first, enough games together', bp.length && bp.every((p, i) => p.chem > 0 && p.games >= 3 && (!i || bp[i - 1].chem >= p.chem)));
+  ok('no games → empty model', logic.chemistryModel([]).ids.length === 0 && logic.bestSquad(logic.chemistryModel([]), [], 7).squad.length === 0);
+}
+
 console.log(`\n${pass} checks passed ✅`);

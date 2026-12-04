@@ -1314,3 +1314,158 @@ export const SEED_NAMES = [
   'Lee', 'Hamad', 'James Roberts', 'Marc Coleman', 'Shakeel', 'Oli Scott',
   'Tom Clapham'
 ];
+
+// --- chemistry: who's good, who clicks, and the dream team ------------------
+// Built from every played game with two teams and a score.
+//
+// 1. Impact: goals a game each player adds to a side. One model fitted over
+//    all games at once — a ridge regression, the "adjusted plus-minus" used in
+//    basketball and ice hockey:
+//      goal difference = Σ impact(bibs) − Σ impact(non-bibs)
+//    The ridge penalty (worth CHEM_RIDGE games of "exactly average") pulls
+//    players with few games towards 0, so one big night doesn't make a star.
+// 2. Chemistry: for each pair, how much better (or worse) their side did than
+//    those impacts predicted, over the games they were teammates — shrunk
+//    towards 0 for pairs with only a few (sum ÷ (games + CHEM_SHRINK)).
+//    Goals a game. With a few dozen games it's a hint, not proof: two players
+//    who are nearly always picked together can't be told apart from two good
+//    players.
+// 3. A squad's rating: its players' impacts added up, plus the average
+//    chemistry of its pairs — goals a game better than an average side.
+export const CHEM_RIDGE = 5;
+export const CHEM_SHRINK = 4;
+export const CHEM_MIN_TOGETHER = 3;
+export const CHEM_MIN_GAMES = 5;
+
+function solveLinear(A, b) {
+  // Gaussian elimination with partial pivoting; A is small (one row per player).
+  const n = b.length, M = A.map((row, i) => [...row, b[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    const d = M[c][c] || 1e-12;
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / d;
+      if (f) for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((row, i) => row[n] / (row[i] || 1e-12));
+}
+
+export function chemistryModel(games = [], { ridge = CHEM_RIDGE, shrink = CHEM_SHRINK } = {}) {
+  const rel = [];
+  for (const g of games || []) {
+    if (!g || g.status !== 'completed' || !g.teams || !g.scores) continue;
+    const a = [...new Set(g.teams.bibs || [])], b = [...new Set(g.teams.nonbibs || [])].filter(id => !a.includes(id));
+    const sa = Number(g.scores.bibs), sb = Number(g.scores.nonbibs);
+    if (!a.length || !b.length || !Number.isFinite(sa) || !Number.isFinite(sb)) continue;
+    rel.push({ a, b, gd: sa - sb, won: Math.sign(sa - sb) });
+  }
+  const key = (p, q) => (p < q ? `${p}|${q}` : `${q}|${p}`);
+  const ids = [...new Set(rel.flatMap(g => [...g.a, ...g.b]))];
+  const ix = Object.fromEntries(ids.map((id, i) => [id, i]));
+  const n = ids.length;
+  const played = Object.fromEntries(ids.map(id => [id, 0]));
+  const XtX = Array.from({ length: n }, () => new Array(n).fill(0)), Xty = new Array(n).fill(0);
+  for (const g of rel) {
+    const xs = [...g.a.map(id => [ix[id], 1]), ...g.b.map(id => [ix[id], -1])];
+    for (const [i, xi] of xs) { Xty[i] += xi * g.gd; played[ids[i]]++; for (const [j, xj] of xs) XtX[i][j] += xi * xj; }
+  }
+  for (let i = 0; i < n; i++) XtX[i][i] += ridge;
+  const beta = n ? solveLinear(XtX, Xty) : [];
+  const acc = {};
+  for (const g of rel) {
+    const resid = g.gd - g.a.reduce((s, id) => s + beta[ix[id]], 0) + g.b.reduce((s, id) => s + beta[ix[id]], 0);
+    for (const [side, sign, res] of [[g.a, 1, g.won], [g.b, -1, -g.won]]) {
+      for (let i = 0; i < side.length; i++) for (let j = i + 1; j < side.length; j++) {
+        const k = key(side[i], side[j]);
+        const t = (acc[k] ||= { a: side[i] < side[j] ? side[i] : side[j], b: side[i] < side[j] ? side[j] : side[i], games: 0, wins: 0, draws: 0, losses: 0, resid: 0 });
+        t.games++; t.resid += sign * resid;
+        if (res > 0) t.wins++; else if (res < 0) t.losses++; else t.draws++;
+      }
+    }
+  }
+  const pairs = {};
+  for (const [k, { resid, ...t }] of Object.entries(acc)) pairs[k] = { ...t, chem: resid / (t.games + shrink) };
+  const impact = Object.fromEntries(ids.map((id, i) => [id, beta[i]]));
+  return { games: rel.length, ids, impact, played, pairs, chem: (p, q) => (pairs[key(p, q)]?.chem || 0), pair: (p, q) => pairs[key(p, q)] || null };
+}
+
+export function squadRating(model, squad) {
+  const k = squad.length; if (!k) return 0;
+  let imp = 0, ch = 0;
+  for (let i = 0; i < k; i++) {
+    imp += model.impact[squad[i]] || 0;
+    for (let j = i + 1; j < k; j++) ch += model.chem(squad[i], squad[j]);
+  }
+  const np = k * (k - 1) / 2;
+  return imp + (np ? ch / np : 0);
+}
+
+// The best squad of `size` from `candidates`, by checking every combination
+// (26 regulars choose 7 is ~660k — a fraction of a second). Exact, not a guess.
+export function bestSquad(model, candidates, size) {
+  const c = [...candidates], k = Math.min(size, c.length);
+  if (!k) return { squad: [], rating: 0 };
+  const imp = c.map(id => model.impact[id] || 0);
+  const ch = c.map(p => c.map(q => (p === q ? 0 : model.chem(p, q))));
+  const np = k * (k - 1) / 2;
+  let best = -Infinity, bestSet = null;
+  const pick = [];
+  const rec = (start, impSum, chSum) => {
+    if (pick.length === k) {
+      const r = impSum + (np ? chSum / np : 0);
+      if (r > best) { best = r; bestSet = [...pick]; }
+      return;
+    }
+    for (let i = start; i <= c.length - (k - pick.length); i++) {
+      let add = 0;
+      for (const j of pick) add += ch[i][j];
+      pick.push(i); rec(i + 1, impSum + imp[i], chSum + add); pick.pop();
+    }
+  };
+  rec(0, 0, 0);
+  return { squad: bestSet.map(i => c[i]), rating: best };
+}
+
+// Everyone gets a squad: the dream team first, then the best squad from
+// those left, and so on. Each squad is the exact best from the players still
+// available. A last group of under 3 joins the squad before it.
+export function chemistrySquads(model, candidates, size = 7) {
+  let left = [...candidates];
+  const out = [];
+  while (left.length) {
+    if (left.length < 3 && out.length) {
+      const last = out[out.length - 1];
+      last.squad.push(...left); last.rating = squadRating(model, last.squad); break;
+    }
+    const s = bestSquad(model, left, Math.min(size, left.length));
+    out.push(s);
+    left = left.filter(id => !s.squad.includes(id));
+  }
+  return out;
+}
+
+// Links worth drawing: every regular's single strongest positive partnership
+// (so nobody's left floating), plus the strongest overall.
+export function chemistryLinks(model, candidates, { top = 30, minTogether = 3 } = {}) {
+  const set = new Set(candidates);
+  const all = Object.values(model.pairs).filter(p => set.has(p.a) && set.has(p.b) && p.games >= minTogether && p.chem > 0);
+  all.sort((x, y) => y.chem - x.chem);
+  const keep = new Set(all.slice(0, top));
+  for (const id of candidates) {
+    const best = all.find(p => p.a === id || p.b === id);
+    if (best) keep.add(best);
+  }
+  return [...keep].sort((x, y) => y.chem - x.chem);
+}
+
+// Each regular's best teammates (positive chemistry, enough games together).
+export function bestPartners(model, id, candidates, { n = 3, minTogether = 3 } = {}) {
+  return candidates.filter(o => o !== id)
+    .map(o => ({ id: o, ...(model.pair(id, o) || { games: 0, chem: 0 }) }))
+    .filter(p => p.games >= minTogether && p.chem > 0)
+    .sort((x, y) => y.chem - x.chem).slice(0, n);
+}

@@ -47,6 +47,12 @@ you exactly where you were.
   The organiser can look back too: **Organiser → Past weeks' payments** lists
   the last four weeks' games — tap one to see who paid, open their receipts,
   and mark late payers off.
+- **Dream team** — the best seven and who clicks with whom, from every game
+  with teams and a score: each player's impact (a ridge-regression plus-minus,
+  as used in basketball and ice hockey), each pair's chemistry (how much better
+  their side did than those numbers predicted), and the best seven found by
+  checking every possible seven. Then the best seven from who's left, and so
+  on, so every regular (5+ games) has a squad — drawn as a network you can tap.
 - **Join / You** — one nav slot: **Join** (onboarding) when signed out, your
   **You** profile (attendance, games, record, history, notifications, account)
   once you're in.
