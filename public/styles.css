@@ -613,3 +613,21 @@ label.field { display: block; font-size: 13px; color: var(--muted); margin: 12px
 .notify-table td { padding: 8px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .notify-table td .small { margin: 2px 0 0; }
 .notify-table input[type="checkbox"] { width: 20px; height: 20px; margin: 0; accent-color: var(--green); }
+
+/* Dream team / chemistry network */
+.chem-net { width: 100%; height: auto; display: block; margin: 6px 0 4px; touch-action: manipulation; }
+.chem-edge { stroke: var(--green); stroke-opacity: .32; stroke-linecap: round; }
+.chem-edge.on { stroke-opacity: .85; }
+.chem-edge.dim { stroke-opacity: .06; }
+.chem-node { cursor: pointer; }
+.chem-node circle { stroke: #fff; stroke-width: 4; }
+.chem-node.sel circle { stroke: var(--ink); stroke-width: 6; }
+.chem-node text { font: 500 30px/1 var(--serif); fill: var(--ink); text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 8px; stroke-linejoin: round; }
+.chem-node.dim { opacity: .25; }
+.chem-panel { border-top: 1px solid var(--line-2); padding-top: 10px; margin-top: 4px; }
+.chem-panel .small { margin: 4px 0 0; }
+.chem-squad { padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.chem-squad:last-child { border-bottom: none; }
+.chem-squad-h { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink); }
+.chem-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.chem-names { margin-top: 3px; line-height: 1.5; }

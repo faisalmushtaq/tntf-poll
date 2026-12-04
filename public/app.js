@@ -68,6 +68,7 @@ const NAV = [
   ['history', 'History'],
   ['table', 'Table'],
   ['performances', 'Performances'],
+  ['chemistry', 'Dream team'],
   ['rules', 'Rules'],
   ['admin', 'Organiser'],
   ['statto', 'Statto']
@@ -999,6 +1000,145 @@ function perfCell(perf, c) {
   if (c.rating) return perf.ratingGames ? perf.rating.toFixed(1) : '—';
   return perf[c.key];
 }
+
+// ---- dream team & chemistry -------------------------------------------------
+// Who clicks with whom, the best seven, and a squad for every regular. The
+// maths is in logic.js (chemistryModel); here it's laid out as a network.
+const SQUAD_COLOURS = ['#4a795d', '#8f7133', '#3f5f8a', '#9f4f3e', '#6b6a63', '#7a4f87'];
+let chemCache = null, chemCacheFor = null, chemPick = null;
+function getChemistry() {
+  if (!history || !state) return null;
+  if (chemCacheFor !== history) {
+    const model = logic.chemistryModel(history);
+    const regulars = model.ids.filter(id => model.played[id] >= logic.CHEM_MIN_GAMES && state.playersById[id] && !state.playersById[id].guest);
+    const squads = logic.chemistrySquads(model, regulars, 7);
+    const squadOf = {};
+    squads.forEach((sq, i) => sq.squad.forEach(id => { squadOf[id] = i; }));
+    const links = logic.chemistryLinks(model, regulars);
+    chemCache = { model, regulars, squads, squadOf, links, layout: chemLayout(regulars, links, squadOf) };
+    chemCacheFor = history;
+  }
+  return chemCache;
+}
+// A small force-directed layout (Fruchterman–Reingold), started from a circle
+// grouped by squad so it comes out the same every time. Linked players pull
+// together, everyone pushes apart, and squad-mates get a gentle extra pull so
+// the groups read as groups.
+function chemLayout(ids, links, squadOf) {
+  const W = 1000, H = 1000, n = ids.length; if (!n) return {};
+  const order = [...ids].sort((a, b) => (squadOf[a] - squadOf[b]) || a.localeCompare(b));
+  const pos = {};
+  order.forEach((id, i) => { const t = (2 * Math.PI * i) / n; pos[id] = { x: W / 2 + 380 * Math.cos(t), y: H / 2 + 380 * Math.sin(t) }; });
+  const k = Math.sqrt((W * H) / n) * 0.62;
+  const springs = links.map(l => [l.a, l.b, 1 + l.chem]);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (squadOf[order[i]] === squadOf[order[j]]) springs.push([order[i], order[j], 0.35]);
+  let temp = 120;
+  for (let it = 0; it < 400; it++) {
+    const d = Object.fromEntries(order.map(id => [id, { x: 0, y: 0 }]));
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const a = order[i], b = order[j];
+      let dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y; const dist = Math.max(1, Math.hypot(dx, dy));
+      const f = (k * k) / dist; dx /= dist; dy /= dist;
+      d[a].x += dx * f; d[a].y += dy * f; d[b].x -= dx * f; d[b].y -= dy * f;
+    }
+    for (const [a, b, w] of springs) {
+      if (!pos[a] || !pos[b]) continue;
+      let dx = pos[a].x - pos[b].x, dy = pos[a].y - pos[b].y; const dist = Math.max(1, Math.hypot(dx, dy));
+      const f = (dist * dist / k) * w * 0.4; dx /= dist; dy /= dist;
+      d[a].x -= dx * f; d[a].y -= dy * f; d[b].x += dx * f; d[b].y += dy * f;
+    }
+    for (const id of order) {
+      const m = Math.hypot(d[id].x, d[id].y) || 1;
+      pos[id].x += (d[id].x / m) * Math.min(m, temp); pos[id].y += (d[id].y / m) * Math.min(m, temp);
+      pos[id].x = Math.min(W - 90, Math.max(90, pos[id].x)); pos[id].y = Math.min(H - 60, Math.max(50, pos[id].y));
+    }
+    temp = Math.max(2, temp * 0.985);
+  }
+  // Stretch to fill the frame, then nudge apart anyone still overlapping so
+  // every name can be read.
+  const xs = order.map(id => pos[id].x), ys = order.map(id => pos[id].y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (const id of order) {
+    pos[id].x = 90 + ((pos[id].x - x0) / Math.max(1, x1 - x0)) * (W - 180);
+    pos[id].y = 50 + ((pos[id].y - y0) / Math.max(1, y1 - y0)) * (H - 130);
+  }
+  for (let it = 0; it < 60; it++) {
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const a = pos[order[i]], b = pos[order[j]];
+      const dx = a.x - b.x, dy = a.y - b.y, dist = Math.max(1, Math.hypot(dx, dy)), min = 110;
+      if (dist < min) { const push = (min - dist) / 2; a.x += dx / dist * push; a.y += dy / dist * push; b.x -= dx / dist * push; b.y -= dy / dist * push; }
+    }
+    for (const id of order) { pos[id].x = Math.min(W - 90, Math.max(90, pos[id].x)); pos[id].y = Math.min(H - 80, Math.max(50, pos[id].y)); }
+  }
+  return pos;
+}
+// First name, plus the surname's initial when two regulars share it ("Tom E.").
+function firstName(id) {
+  const parts = String(state.playersById[id]?.name || '?').trim().split(/\s+/);
+  const clash = chemCache && chemCache.regulars.some(o => o !== id && String(state.playersById[o]?.name || '').trim().split(/\s+/)[0] === parts[0]);
+  return clash && parts[1] ? `${parts[0]} ${parts[1][0]}.` : parts[0];
+}
+const signed = x => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}`;
+function chemistryScreen() {
+  if (history === null) { ensureHistory(); return `<div class="card"><h2>Dream team</h2><p class="hint">Loading…</p></div>`; }
+  const c = getChemistry();
+  if (!c || c.regulars.length < 7) return `<div class="card"><h2>Dream team</h2><p class="hint">Not enough games with teams and a score yet — this fills in once there are a few weeks of results.</p></div>`;
+  const { model, regulars, squads, squadOf, links, layout } = c;
+  const sel = chemPick && regulars.includes(chemPick) ? chemPick : null;
+  const touches = l => sel && (l.a === sel || l.b === sel);
+  const maxChem = Math.max(...links.map(l => l.chem), 0.1);
+  const edges = links.map(l => {
+    const a = layout[l.a], b = layout[l.b];
+    const cls = sel ? (touches(l) ? ' on' : ' dim') : '';
+    return `<line class="chem-edge${cls}" x1="${a.x.toFixed(0)}" y1="${a.y.toFixed(0)}" x2="${b.x.toFixed(0)}" y2="${b.y.toFixed(0)}" stroke-width="${(2 + 10 * l.chem / maxChem).toFixed(1)}"><title>${esc(firstName(l.a))} & ${esc(firstName(l.b))}: ${signed(l.chem)} goals a game together (${l.games} games)</title></line>`;
+  }).join('');
+  const linked = new Set(sel ? links.filter(touches).flatMap(l => [l.a, l.b]) : []);
+  const nodes = regulars.map(id => {
+    const p = layout[id], r = 14 + Math.min(16, model.played[id] / 2.5);
+    const cls = sel ? (id === sel ? ' sel' : linked.has(id) ? '' : ' dim') : '';
+    return `<g class="chem-node${cls}" role="button" tabindex="0" onclick="pickChem('${id}')" aria-label="${esc(state.playersById[id].name)}">
+      <circle cx="${p.x.toFixed(0)}" cy="${p.y.toFixed(0)}" r="${r.toFixed(0)}" fill="${SQUAD_COLOURS[squadOf[id] % SQUAD_COLOURS.length]}" />
+      <text x="${p.x.toFixed(0)}" y="${(p.y + r + 30).toFixed(0)}">${esc(firstName(id))}</text></g>`;
+  }).join('');
+  const panel = sel ? (() => {
+    const best = logic.bestPartners(model, sel, regulars, { n: 3 });
+    return `<div class="chem-panel"><b>${esc(state.playersById[sel].name)}</b> · ${squadOf[sel] === 0 ? 'in the dream team' : `squad ${squadOf[sel] + 1}`} · ${model.played[sel]} games
+      ${best.length ? `<div class="small">Clicks best with: ${best.map(b => `${esc(firstName(b.id))} (${signed(b.chem)}, ${b.games} games together)`).join(' · ')}</div>` : '<div class="small">No stand-out partnership yet.</div>'}
+      <button type="button" class="inline-link small" onclick="pickChem(null)">Clear</button></div>`;
+  })() : '<p class="small center">Tap a player to see who they click with.</p>';
+  const squadCard = (sq, i) => `<div class="chem-squad"><div class="chem-squad-h"><span class="chem-dot" style="background:${SQUAD_COLOURS[i % SQUAD_COLOURS.length]}"></span>${i === 0 ? 'Dream team' : `Squad ${i + 1}`}</div>
+      <div class="chem-names">${sq.squad.map(id => playerLink(id, esc(state.playersById[id].name))).join(', ')}</div></div>`;
+  const pairRows = links.slice(0, 8).map(l => `<div class="pay-line"><span class="pay-name">${playerLink(l.a, esc(firstName(l.a)))} &amp; ${playerLink(l.b, esc(firstName(l.b)))}</span><span class="small">${l.wins}W ${l.draws}D ${l.losses}L together · <b>${signed(l.chem)}</b></span></div>`).join('');
+  return `<div class="card">
+      <h2>Dream team</h2>
+      <p class="hint">Who makes the best seven, and who clicks with whom — worked out from ${model.games} games with teams and a score. Regulars only (${logic.CHEM_MIN_GAMES}+ games).</p>
+      ${squadCard(squads[0], 0)}
+      <p class="small">Rated <b>${signed(squads[0].rating)}</b> goals a game better than an average side. Picked by checking every possible seven, not by guessing.</p>
+    </div>
+    <div class="card">
+      <h2>The network</h2>
+      <p class="hint">Lines join teammates whose sides did better together than you'd expect from each of them alone — thicker is stronger. Colours are the squads below, so every regular has a place.</p>
+      <svg class="chem-net" viewBox="0 0 1000 1000" role="img" aria-label="Network of player partnerships">${edges}${nodes}</svg>
+      ${panel}
+    </div>
+    <div class="card">
+      <h2>A squad for everyone</h2>
+      <p class="hint">The dream team first, then the best seven from who's left, and so on — each one the best possible from the players still available.</p>
+      ${squads.map(squadCard).join('')}
+    </div>
+    <div class="card">
+      <h2>Strongest partnerships</h2>
+      <p class="hint">Goals a game better than expected when they're on the same side. Pairs with 3+ games together.</p>
+      <div class="pay-list">${pairRows}</div>
+      <details class="fold-sec"><summary>How it's worked out</summary>
+        <p class="small"><b>1. How much each player adds.</b> Every game's goal difference is explained by who was on each side, fitted over all games at once (a ridge regression — the "adjusted plus-minus" used in basketball and ice hockey). It allows for who you played with and against, and players with only a few games are pulled towards average, so one big night doesn't make a star.</p>
+        <p class="small"><b>2. Chemistry.</b> For each pair, how much better their side did than those individual numbers predicted, over the games they were teammates — pulled towards zero if that's only a handful.</p>
+        <p class="small"><b>3. The dream team.</b> A side's rating is its players' numbers added up, plus its pairs' average chemistry. Every possible seven from the regulars is checked and the best one wins — so it's the best seven by this measure, exactly, not a guess. Then the same again for the players left, until everyone has a squad.</p>
+        <p class="small">It's only as good as the data. A few dozen games is enough to spot who makes a side better, but chemistry is more of a hint than proof — two players who are nearly always picked together can't be told apart from two good players. The numbers will settle as more games are played.</p>
+      </details>
+    </div>`;
+}
+window.pickChem = id => { chemPick = chemPick === id ? null : id; render(); };
 
 function performancesScreen() {
   if (history === null) { ensureHistory(); return `<div class="card"><h2>Performances</h2><p class="hint">Loading…</p></div>`; }
@@ -2540,7 +2680,7 @@ function readHighlights(g) {
 // ---- render ---------------------------------------------------------------
 const SCREENS = {
   week: weekScreen, join: joinScreen, history: historyScreen, game: gameDetailScreen,
-  table: tableScreen, performances: performancesScreen, profile: playerProfileScreen,
+  table: tableScreen, performances: performancesScreen, chemistry: chemistryScreen, profile: playerProfileScreen,
   you: youScreen, rules: rulesScreen, admin: adminScreen, statto: stattoScreen
 };
 function render() {
