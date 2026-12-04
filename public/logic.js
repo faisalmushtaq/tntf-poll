@@ -1469,3 +1469,81 @@ export function bestPartners(model, id, candidates, { n = 3, minTogether = 3 } =
     .filter(p => p.games >= minTogether && p.chem > 0)
     .sort((x, y) => y.chem - x.chem).slice(0, n);
 }
+
+// --- fair teams: results + the organiser's ability ratings ------------------
+// A player's strength, in goals a game, blends two views:
+//   • results — their impact from chemistryModel (what actually happened), and
+//   • ability — the organiser's private ratings (attrOverall), put on the same
+//     scale (how many spreads above or below the roster's average, times the
+//     spread of impacts).
+// The more games someone has, the more their results count:
+//   weight on results = games ÷ (games + FAIR_TRUST_GAMES).
+// New players and guests lean on their ratings; regulars on their results.
+export const FAIR_TRUST_GAMES = 10;
+export function playerStrengths(model, playersById = {}, ids = [], { trust = FAIR_TRUST_GAMES } = {}) {
+  const sd = xs => { const m = xs.reduce((s, x) => s + x, 0) / (xs.length || 1); return { m, s: Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length || 1)) || 1 }; };
+  const rated = Object.values(playersById).filter(p => p && !p.guest);
+  const ab = sd(rated.map(p => attrOverall(p)));
+  const regulars = (model?.ids || []).filter(id => (model.played[id] || 0) >= CHEM_MIN_GAMES);
+  const im = sd(regulars.map(id => model.impact[id]));
+  const scale = regulars.length >= 3 ? im.s : 1;
+  const out = {};
+  for (const id of ids) {
+    const p = playersById[id];
+    const ability = ((attrOverall(p) - ab.m) / ab.s) * scale;
+    const games = model?.played?.[id] || 0;
+    const w = games / (games + trust);
+    const results = model?.impact?.[id] || 0;
+    out[id] = { strength: w * results + (1 - w) * ability, results, ability, games, weight: w };
+  }
+  return out;
+}
+
+// A side's predicted strength: its players' strengths plus its pairs' average
+// chemistry — goals a game better than an average side.
+export function teamStrength(ids = [], strengths = {}, model = null) {
+  let t = 0, c = 0, np = 0;
+  for (let i = 0; i < ids.length; i++) {
+    t += strengths[ids[i]]?.strength || 0;
+    for (let j = i + 1; j < ids.length; j++) { c += model ? model.chem(ids[i], ids[j]) : 0; np++; }
+  }
+  return t + (np ? c / np : 0);
+}
+
+// The fairest split of `ids` into two sides of equal size (or one apart), by
+// checking every split. A side's rating is its strengths added up plus its
+// pairs' average chemistry, as on the Dream team page. Returns the fairest
+// splits (all within `tolerance` goals of the best, up to `max`), so asking
+// again can offer a different, equally fair pair of teams.
+export function fairTeams(ids = [], strengths = {}, model = null, { tolerance = 0.15, max = 12 } = {}) {
+  const list = [...new Set(ids)];
+  const n = list.length;
+  if (n < 2) return [{ bibs: list, nonbibs: [], bibsRating: 0, nonbibsRating: 0, gap: 0 }];
+  const s = list.map(id => strengths[id]?.strength || 0);
+  const ch = list.map(p => list.map(q => (p === q || !model ? 0 : model.chem(p, q))));
+  const rate = idx => {
+    let t = 0, c = 0, np = 0;
+    for (let i = 0; i < idx.length; i++) { t += s[idx[i]]; for (let j = i + 1; j < idx.length; j++) { c += ch[idx[i]][idx[j]]; np++; } }
+    return t + (np ? c / np : 0);
+  };
+  const half = Math.floor(n / 2), sizes = n % 2 ? [half, half + 1] : [half];
+  const found = [];
+  // Player 0 always on bibs: each split is counted once (sides can be swapped).
+  const pick = [0];
+  const rec = (start, size) => {
+    if (pick.length === size) {
+      const inA = new Set(pick), B = [...Array(n).keys()].filter(i => !inA.has(i));
+      const ra = rate(pick), rb = rate(B);
+      found.push({ A: [...pick], B, ra, rb, gap: Math.abs(ra - rb) });
+      return;
+    }
+    for (let i = start; i <= n - (size - pick.length); i++) { pick.push(i); rec(i + 1, size); pick.pop(); }
+  };
+  for (const size of sizes) rec(1, size);
+  found.sort((x, y) => x.gap - y.gap);
+  const best = found[0].gap;
+  return found.filter((f, i) => i === 0 || f.gap <= best + tolerance).slice(0, max).map(f => {
+    const bibs = f.A.map(i => list[i]), nonbibs = f.B.map(i => list[i]);
+    return { bibs, nonbibs, bibsRating: f.ra, nonbibsRating: f.rb, gap: f.gap };
+  });
+}

@@ -1259,4 +1259,33 @@ console.log('\nDream team & chemistry');
   ok('no games → empty model', logic.chemistryModel([]).ids.length === 0 && logic.bestSquad(logic.chemistryModel([]), [], 7).squad.length === 0);
 }
 
+console.log('\nFair teams');
+{
+  const ids = 'abcdefghijkl'.split('');
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const games = [];
+  for (let g = 0; g < 30; g++) {
+    const sh = ids.map(x => [rnd(), x]).sort((p, q) => p[0] - q[0]).map(p => p[1]), A = sh.slice(0, 6), B = sh.slice(6);
+    const val = T => (T.includes('a') ? 3 : 0) + (T.includes('b') ? 2 : 0);
+    const gd = val(A) - val(B);
+    games.push({ status: 'completed', teams: { bibs: A, nonbibs: B }, scores: { bibs: 3 + Math.max(0, gd), nonbibs: 3 + Math.max(0, -gd) } });
+  }
+  const m = logic.chemistryModel(games);
+  const players = Object.fromEntries([...ids, 'new'].map(id => [id, { id, name: id, attrs: id === 'new' ? { fitness: 20, skill: 20, strength: 20, speed: 20 } : {} }]));
+  players.k.attrs = { fitness: 4, skill: 4, strength: 4, speed: 4 };
+  const st = logic.playerStrengths(m, players, [...ids, 'new']);
+  ok('regulars lean on results: the star is strongest of the regulars', ids.every(id => id === 'a' || st.a.strength > st[id].strength));
+  ok('a new player leans on their ratings', st.new.games === 0 && st.new.weight === 0 && st.new.strength > 0);
+  ok('more games → more weight on results', st.a.weight > 0.7 && st.a.weight < 1);
+  const all = logic.fairTeams(ids, st, m);
+  const t = all[0];
+  ok('fair teams: everyone placed once, 6 a side', t.bibs.length === 6 && t.nonbibs.length === 6 && [...t.bibs, ...t.nonbibs].sort().join() === ids.join());
+  ok('…the two strongest are split up', t.bibs.includes('a') !== t.bibs.includes('b'));
+  ok('…gap is tiny', t.gap < 0.3);
+  ok('…alternatives are all nearly as fair', all.length > 1 && all.every(x => x.gap <= t.gap + 0.15 + 1e-9));
+  const odd = logic.fairTeams([...ids, 'new'], st, m)[0];
+  ok('odd numbers: sides one apart', Math.abs(odd.bibs.length - odd.nonbibs.length) === 1);
+  ok('handles tiny groups', logic.fairTeams(['a'], st, m)[0].bibs.length === 1);
+}
+
 console.log(`\n${pass} checks passed ✅`);
