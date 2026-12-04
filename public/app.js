@@ -1921,6 +1921,30 @@ function accountsCard() {
   </div>`;
 }
 
+// ---- organiser: abilities for fair teams --------------------------------------
+// Each player's strength blends what the results say (Dream team model) with
+// the organiser's ratings — results count for more the more games someone has.
+// Guests have no record and no ratings, so they count as average.
+function lineupStrengths(ids) {
+  const c = history ? getChemistry() : null;
+  const players = { ...state.playersById, ...Object.fromEntries(Object.entries(lineupGuests || {}).map(([id, name]) => [id, { id, name, guest: true, attrs: {} }])) };
+  return { model: c ? c.model : null, strengths: logic.playerStrengths(c ? c.model : null, players, ids) };
+}
+function abilitiesCard() {
+  if (history === null) { ensureHistory(); return ''; }
+  const ids = state.roster.map(p => p.id);
+  const { strengths } = lineupStrengths(ids);
+  const rows = state.roster.filter(p => strengths[p.id].games > 0 || p.attrs)
+    .sort((a, b) => strengths[b.id].strength - strengths[a.id].strength)
+    .map(p => { const x = strengths[p.id];
+      return `<div class="pay-line"><span class="pay-name">${esc(p.name)}</span><span class="small">results ${x.games ? signed(x.results) : '—'} (${x.games} games) · ratings ${signed(x.ability)} → <b>${signed(x.strength)}</b></span></div>`; }).join('');
+  return `<div class="card">
+    <h2>${ICON('icon-lock', 'head-ico')}Abilities for fair teams</h2>
+    <p class="hint">Only you see these. Each player's strength in goals a game, blending what the results say (as on the Dream team page) with your ratings above. Results count for more the more games someone has — at ${logic.FAIR_TRUST_GAMES} games it's half and half — so new players lean on your ratings and regulars on how games actually went.</p>
+    <div class="pay-list">${rows || '<div class="empty">No players yet.</div>'}</div>
+  </div>`;
+}
+
 // ---- organiser: ratings (private) ------------------------------------------
 function ratingsCard() {
   const rows = state.roster.map(p => {
@@ -1996,6 +2020,12 @@ function initLineup(g) {
     // pulled in by hand — remember that so they aren't dropped on reconcile.
     for (const id of [...lineupDraft.bibs, ...lineupDraft.nonbibs]) if (!confirmedIds.includes(id)) lineupAdded.add(id);
     initLineup(g); // reconcile with current confirmed
+  } else if (history && confirmedIds.length >= 2) {
+    // Start from the fairest split (results + ratings); before the results
+    // have loaded, fall back to ratings alone.
+    const { model, strengths } = lineupStrengths(confirmedIds);
+    const t = logic.fairTeams(confirmedIds, strengths, model)[0];
+    lineupDraft = { bibs: t.bibs, nonbibs: t.nonbibs };
   } else {
     const b = logic.balanceTeams(confirmedIds, state.playersById);
     lineupDraft = { bibs: b.bibs, nonbibs: b.nonbibs };
@@ -2005,20 +2035,23 @@ function initLineup(g) {
 function lineupBuilderCard(g) {
   initLineup(g);
   const lineupPlayers = { ...state.playersById, ...Object.fromEntries(Object.entries(lineupGuests).map(([id, name]) => [id, { id, name, guest: true, loyalty: 0, gamesPlayed: 0, attrs: {} }])) };
-  const total = ids => ids.reduce((s, id) => s + logic.attrOverall(lineupPlayers[id]), 0);
+  const { model: fairModel, strengths } = lineupStrengths([...lineupDraft.bibs, ...lineupDraft.nonbibs]);
+  const sideRating = ids => logic.teamStrength(ids, strengths, fairModel);
+  const total = ids => signed(sideRating(ids));
   const chip = (id, side) => {
     const p = lineupPlayers[id];
     const extra = lineupAdded.has(id) ? ' pulled' : '';
     const guest = p?.guest ? ' <span class="guest-tag">guest</span>' : '';
     return `<div class="pchip${extra}" draggable="true" ondragstart="lineupDragStart(event,'${id}')" onclick="flipSide('${id}')" title="Tap to switch sides">
-      <span class="pchip-name">${esc(p ? p.name : '—')}${guest}</span><span class="pchip-ov">${logic.attrOverall(p)}</span>
+      <span class="pchip-name">${esc(p ? p.name : '—')}${guest}</span><span class="pchip-ov" title="Strength in goals a game: results ${strengths[id]?.games ? signed(strengths[id].results) : '—'} (${strengths[id]?.games || 0} games), ratings ${signed(strengths[id]?.ability || 0)}">${signed(strengths[id]?.strength || 0)}</span>
       <button class="pchip-x" title="Remove from teams" onclick="event.stopPropagation();lineupRemove('${id}')">×</button></div>`;
   };
   const column = (side, label, cls) => `<div class="build-col ${cls}" ondragover="event.preventDefault()" ondrop="lineupDrop(event,'${side}')">
       <div class="team-head ${cls}">${bibIcon(cls)}<span class="th-label">${label}</span> <span>${lineupDraft[side].length} · ${total(lineupDraft[side])}</span></div>
       ${lineupDraft[side].map(id => chip(id, side)).join('') || '<div class="build-empty">drop players here</div>'}
     </div>`;
-  const diff = Math.abs(total(lineupDraft.bibs) - total(lineupDraft.nonbibs));
+  const diff = Math.abs(sideRating(lineupDraft.bibs) - sideRating(lineupDraft.nonbibs));
+  const fairLabel = fairOptions && fairOptions.length > 1 ? `Another fair option (${fairIdx + 1} of ${fairOptions.length})` : 'Suggest fair teams';
   const finalisedTag = g.teamsFinalised ? '<span class="link-tag ok">published</span>' : '<span class="link-tag no">draft</span>';
   // Anyone not already on a team, for last-minute add-ins (e.g. a WhatsApp reply).
   // Tag each with how they actually responded so we don't mislabel someone who
@@ -2029,8 +2062,9 @@ function lineupBuilderCard(g) {
   const addable = state.roster.filter(p => !placed.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
   return `<div class="card">
     <h2>Team builder ${finalisedTag}</h2>
-    <p class="hint">Auto-balance by rating, then tap a player (or drag on a computer) to switch sides. Rating gap: <b>${diff}</b>. Publish to show the teams on This Week — you can keep tweaking after.</p>
-    <button class="btn-ghost" onclick="autoBalance()">Auto-balance teams</button>
+    <p class="hint">Suggest fair teams, then tap a player (or drag on a computer) to switch sides. Predicted gap: <b>${diff.toFixed(1)} goals</b>. Publish to show the teams on This Week — you can keep tweaking after.</p>
+    <button class="btn-ghost" onclick="autoBalance()">${fairLabel}</button>
+    <p class="small" style="margin-top:6px">Each number is a player's strength in goals a game — what the results say blended with your ratings (Players → Abilities for fair teams). Every possible split is checked; ask again for another equally fair one.</p>
     <div class="teams-grid build mt">${column('bibs', 'Bibs', 'bibs')}${column('nonbibs', 'Non-bibs', 'nonbibs')}</div>
     <div class="section-title">Add a player</div>
     <p class="hint" style="margin-top:-2px">Someone reply on WhatsApp but not the poll? Pull anyone from the squad straight into the teams. Tap the <b>×</b> on a player to take them out.</p>
@@ -2303,6 +2337,7 @@ function adminScreen() {
     </div>
     ${accountsCard()}
     ${ratingsCard()}
+    ${abilitiesCard()}
     <details class="card fold">
       <summary><h2>Merge duplicates</h2></summary>
       <p class="hint">Two entries for the same person (e.g. a name-only history record + their sign-in)? Merge them: all history and loyalty move onto the one you keep, the other is removed.</p>
@@ -3496,13 +3531,22 @@ window.saveRatings = async () => {
     toast(saved ? `Saved ratings for ${saved} player${saved === 1 ? '' : 's'}` : 'No changes');
   } catch (e) { toast(e.message, true); }
 };
+// The fairest splits of whoever is in the teams; pressing again steps through
+// other, equally fair options so the same teams don't come up every week.
+let fairOptions = null, fairIdx = 0, fairKey = '';
 window.autoBalance = () => {
   const g = state.game; if (!g || !lineupDraft) return;
+  if (history === null) { ensureHistory(); return toast('Loading results — try again in a moment'); }
   // Balance whoever is currently in the teams (keeps hand-added / hand-removed).
   const ids = [...new Set([...lineupDraft.bibs, ...lineupDraft.nonbibs])];
-  const players = { ...state.playersById, ...Object.fromEntries(Object.entries(lineupGuests).map(([id, name]) => [id, { id, name, guest: true, attrs: {} }])) };
-  const b = logic.balanceTeams(ids, players);
-  lineupDraft = { bibs: b.bibs, nonbibs: b.nonbibs }; render();
+  const key = [...ids].sort().join();
+  if (fairOptions && fairKey === key) fairIdx = (fairIdx + 1) % fairOptions.length;
+  else {
+    const { model, strengths } = lineupStrengths(ids);
+    fairOptions = logic.fairTeams(ids, strengths, model); fairIdx = 0; fairKey = key;
+  }
+  const t = fairOptions[fairIdx];
+  lineupDraft = { bibs: t.bibs, nonbibs: t.nonbibs }; render();
 };
 // Pull anyone from the squad into the teams (e.g. a last-minute WhatsApp reply).
 window.lineupAdd = () => {

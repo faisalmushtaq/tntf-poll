@@ -53,6 +53,13 @@ you exactly where you were.
   their side did than those numbers predicted), and the best seven found by
   checking every possible seven. Then the best seven from who's left, and so
   on, so every regular (5+ games) has a squad — drawn as a network you can tap.
+- **Fair teams** (Organiser → Team builder) — *Suggest fair teams* checks every
+  possible split of the squad and picks the one with the smallest predicted
+  goal difference; press again for another equally fair option. Each player's
+  strength blends the results (as on Dream team) with your private ability
+  ratings — results count for more the more games someone has (half and half
+  at 10 games), so new players and guests lean on your ratings. Organiser →
+  Players → *Abilities for fair teams* shows each player's numbers.
 - **Join / You** — one nav slot: **Join** (onboarding) when signed out, your
   **You** profile (attendance, games, record, history, notifications, account)
   once you're in.
