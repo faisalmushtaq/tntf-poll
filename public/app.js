@@ -1124,7 +1124,7 @@ function chemistryScreen() {
     </div>
     <div class="card">
       <h2>Strongest partnerships</h2>
-      <p class="hint">Goals a game better than expected when they're on the same side. Pairs with 3+ games together.</p>
+      <p class="hint">Goals a game better than expected when they're on the same side. Pairs with ${logic.CHEM_MIN_TOGETHER}+ games together.</p>
       <div class="pay-list">${pairRows}</div>
       <details class="fold-sec"><summary>How it's worked out</summary>
         <p class="small"><b>1. How much each player adds.</b> Every game's goal difference is explained by who was on each side, fitted over all games at once (a ridge regression — the "adjusted plus-minus" used in basketball and ice hockey). It allows for who you played with and against, and players with only a few games are pulled towards average, so one big night doesn't make a star.</p>

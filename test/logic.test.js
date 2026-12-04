@@ -1253,9 +1253,9 @@ console.log('\nDream team & chemistry');
   ok('…dream team first, of the full size', squads[0].squad.length === 5 && squads[0].rating >= squads[1].rating);
   ok('…a leftover of under 3 joins the last squad', squads.every(s => s.squad.length >= 3));
   const links = logic.chemistryLinks(m, ids, { top: 3 });
-  ok('links: everyone with a positive partnership is joined', ids.every(id => links.some(l => l.a === id || l.b === id) || !Object.values(m.pairs).some(p => (p.a === id || p.b === id) && p.chem > 0 && p.games >= 3)));
+  ok('links: everyone with a positive partnership is joined', ids.every(id => links.some(l => l.a === id || l.b === id) || !Object.values(m.pairs).some(p => (p.a === id || p.b === id) && p.chem > 0 && p.games >= logic.CHEM_MIN_TOGETHER)));
   const bp = logic.bestPartners(m, 'b', ids);
-  ok('best partners: positive, strongest first, enough games together', bp.length && bp.every((p, i) => p.chem > 0 && p.games >= 3 && (!i || bp[i - 1].chem >= p.chem)));
+  ok('best partners: positive, strongest first, enough games together', bp.length && bp.every((p, i) => p.chem > 0 && p.games >= logic.CHEM_MIN_TOGETHER && (!i || bp[i - 1].chem >= p.chem)));
   ok('no games → empty model', logic.chemistryModel([]).ids.length === 0 && logic.bestSquad(logic.chemistryModel([]), [], 7).squad.length === 0);
 }
 

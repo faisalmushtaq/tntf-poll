@@ -1334,7 +1334,7 @@ export const SEED_NAMES = [
 //    chemistry of its pairs — goals a game better than an average side.
 export const CHEM_RIDGE = 5;
 export const CHEM_SHRINK = 4;
-export const CHEM_MIN_TOGETHER = 3;
+export const CHEM_MIN_TOGETHER = 5; // games as teammates before a partnership is shown
 export const CHEM_MIN_GAMES = 5;
 
 function solveLinear(A, b) {
@@ -1450,7 +1450,7 @@ export function chemistrySquads(model, candidates, size = 7) {
 
 // Links worth drawing: every regular's single strongest positive partnership
 // (so nobody's left floating), plus the strongest overall.
-export function chemistryLinks(model, candidates, { top = 30, minTogether = 3 } = {}) {
+export function chemistryLinks(model, candidates, { top = 30, minTogether = CHEM_MIN_TOGETHER } = {}) {
   const set = new Set(candidates);
   const all = Object.values(model.pairs).filter(p => set.has(p.a) && set.has(p.b) && p.games >= minTogether && p.chem > 0);
   all.sort((x, y) => y.chem - x.chem);
@@ -1463,7 +1463,7 @@ export function chemistryLinks(model, candidates, { top = 30, minTogether = 3 } 
 }
 
 // Each regular's best teammates (positive chemistry, enough games together).
-export function bestPartners(model, id, candidates, { n = 3, minTogether = 3 } = {}) {
+export function bestPartners(model, id, candidates, { n = 3, minTogether = CHEM_MIN_TOGETHER } = {}) {
   return candidates.filter(o => o !== id)
     .map(o => ({ id: o, ...(model.pair(id, o) || { games: 0, chem: 0 }) }))
     .filter(p => p.games >= minTogether && p.chem > 0)
