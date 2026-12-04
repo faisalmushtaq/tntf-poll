@@ -1004,16 +1004,17 @@ function perfCell(perf, c) {
 // ---- dream team & chemistry -------------------------------------------------
 // Who clicks with whom, the best seven, and a squad for every regular. The
 // maths is in logic.js (chemistryModel); here it's laid out as a network.
-const SQUAD_COLOURS = ['#4a795d', '#8f7133', '#3f5f8a', '#9f4f3e', '#6b6a63', '#7a4f87'];
 let chemCache = null, chemCacheFor = null, chemPick = null;
 function getChemistry() {
   if (!history || !state) return null;
   if (chemCacheFor !== history) {
     const model = logic.chemistryModel(history);
     const regulars = model.ids.filter(id => model.played[id] >= logic.CHEM_MIN_GAMES && state.playersById[id] && !state.playersById[id].guest);
-    const squads = logic.chemistrySquads(model, regulars, 7);
-    const squadOf = {};
-    squads.forEach((sq, i) => sq.squad.forEach(id => { squadOf[id] = i; }));
+    // Only the dream team is shown — no ranking of everyone else into weaker
+    // squads. In the layout, 0 = dream team, 1 = everyone else.
+    const dream = logic.bestSquad(model, regulars, 7);
+    const squads = [dream];
+    const squadOf = Object.fromEntries(regulars.map(id => [id, dream.squad.includes(id) ? 0 : 1]));
     const links = logic.chemistryLinks(model, regulars);
     chemCache = { model, regulars, squads, squadOf, links, layout: chemLayout(regulars, links, squadOf) };
     chemCacheFor = history;
@@ -1097,34 +1098,29 @@ function chemistryScreen() {
     const p = layout[id], r = 14 + Math.min(16, model.played[id] / 2.5);
     const cls = sel ? (id === sel ? ' sel' : linked.has(id) ? '' : ' dim') : '';
     return `<g class="chem-node${cls}" role="button" tabindex="0" onclick="pickChem('${id}')" aria-label="${esc(state.playersById[id].name)}">
-      <circle cx="${p.x.toFixed(0)}" cy="${p.y.toFixed(0)}" r="${r.toFixed(0)}" fill="${SQUAD_COLOURS[squadOf[id] % SQUAD_COLOURS.length]}" />
+      <circle cx="${p.x.toFixed(0)}" cy="${p.y.toFixed(0)}" r="${r.toFixed(0)}" fill="${squadOf[id] === 0 ? 'var(--green)' : '#b9b3a6'}" />
       <text x="${p.x.toFixed(0)}" y="${(p.y + r + 30).toFixed(0)}">${esc(firstName(id))}</text></g>`;
   }).join('');
   const panel = sel ? (() => {
     const best = logic.bestPartners(model, sel, regulars, { n: 3 });
-    return `<div class="chem-panel"><b>${esc(state.playersById[sel].name)}</b> · ${squadOf[sel] === 0 ? 'in the dream team' : `squad ${squadOf[sel] + 1}`} · ${model.played[sel]} games
+    return `<div class="chem-panel"><b>${esc(state.playersById[sel].name)}</b> · ${squadOf[sel] === 0 ? 'in the dream team · ' : ''}${model.played[sel]} games
       ${best.length ? `<div class="small">Clicks best with: ${best.map(b => `${esc(firstName(b.id))} (${signed(b.chem)}, ${b.games} games together)`).join(' · ')}</div>` : '<div class="small">No stand-out partnership yet.</div>'}
       <button type="button" class="inline-link small" onclick="pickChem(null)">Clear</button></div>`;
   })() : '<p class="small center">Tap a player to see who they click with.</p>';
-  const squadCard = (sq, i) => `<div class="chem-squad"><div class="chem-squad-h"><span class="chem-dot" style="background:${SQUAD_COLOURS[i % SQUAD_COLOURS.length]}"></span>${i === 0 ? 'Dream team' : `Squad ${i + 1}`}</div>
+  const squadCard = sq => `<div class="chem-squad"><div class="chem-squad-h"><span class="chem-dot" style="background:var(--green)"></span>Dream team</div>
       <div class="chem-names">${sq.squad.map(id => playerLink(id, esc(state.playersById[id].name))).join(', ')}</div></div>`;
   const pairRows = links.slice(0, 8).map(l => `<div class="pay-line"><span class="pay-name">${playerLink(l.a, esc(firstName(l.a)))} &amp; ${playerLink(l.b, esc(firstName(l.b)))}</span><span class="small">${l.wins}W ${l.draws}D ${l.losses}L together · <b>${signed(l.chem)}</b></span></div>`).join('');
   return `<div class="card">
       <h2>Dream team</h2>
       <p class="hint">Who makes the best seven, and who clicks with whom — worked out from ${model.games} games with teams and a score. Regulars only (${logic.CHEM_MIN_GAMES}+ games).</p>
-      ${squadCard(squads[0], 0)}
+      ${squadCard(squads[0])}
       <p class="small">Rated <b>${signed(squads[0].rating)}</b> goals a game better than an average side. Picked by checking every possible seven, not by guessing.</p>
     </div>
     <div class="card">
       <h2>The network</h2>
-      <p class="hint">Lines join teammates whose sides did better together than you'd expect from each of them alone — thicker is stronger. Colours are the squads below, so every regular has a place.</p>
+      <p class="hint">Lines join teammates whose sides did better together than you'd expect from each of them alone — thicker is stronger. The dream team is in green.</p>
       <svg class="chem-net" viewBox="0 0 1000 1000" role="img" aria-label="Network of player partnerships">${edges}${nodes}</svg>
       ${panel}
-    </div>
-    <div class="card">
-      <h2>A squad for everyone</h2>
-      <p class="hint">The dream team first, then the best seven from who's left, and so on — each one the best possible from the players still available.</p>
-      ${squads.map(squadCard).join('')}
     </div>
     <div class="card">
       <h2>Strongest partnerships</h2>
@@ -1133,7 +1129,7 @@ function chemistryScreen() {
       <details class="fold-sec"><summary>How it's worked out</summary>
         <p class="small"><b>1. How much each player adds.</b> Every game's goal difference is explained by who was on each side, fitted over all games at once (a ridge regression — the "adjusted plus-minus" used in basketball and ice hockey). It allows for who you played with and against, and players with only a few games are pulled towards average, so one big night doesn't make a star.</p>
         <p class="small"><b>2. Chemistry.</b> For each pair, how much better their side did than those individual numbers predicted, over the games they were teammates — pulled towards zero if that's only a handful.</p>
-        <p class="small"><b>3. The dream team.</b> A side's rating is its players' numbers added up, plus its pairs' average chemistry. Every possible seven from the regulars is checked and the best one wins — so it's the best seven by this measure, exactly, not a guess. Then the same again for the players left, until everyone has a squad.</p>
+        <p class="small"><b>3. The dream team.</b> A side's rating is its players' numbers added up, plus its pairs' average chemistry. Every possible seven from the regulars is checked and the best one wins — so it's the best seven by this measure, exactly, not a guess.</p>
         <p class="small">It's only as good as the data. A few dozen games is enough to spot who makes a side better, but chemistry is more of a hint than proof — two players who are nearly always picked together can't be told apart from two good players. The numbers will settle as more games are played.</p>
       </details>
     </div>`;

@@ -51,8 +51,9 @@ you exactly where you were.
   with teams and a score: each player's impact (a ridge-regression plus-minus,
   as used in basketball and ice hockey), each pair's chemistry (how much better
   their side did than those numbers predicted), and the best seven found by
-  checking every possible seven. Then the best seven from who's left, and so
-  on, so every regular (5+ games) has a squad — drawn as a network you can tap.
+  checking every possible seven. Shown with a tappable network of the
+  strongest partnerships. Only the dream team is named — nobody is ranked
+  into weaker squads.
 - **Fair teams** (Organiser → Team builder) — *Suggest fair teams* checks every
   possible split of the squad and picks the one with the smallest predicted
   goal difference; press again for another equally fair option. Each player's
