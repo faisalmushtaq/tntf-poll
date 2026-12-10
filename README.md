@@ -54,6 +54,14 @@ you exactly where you were.
   checking every possible seven. Shown with a tappable network of the
   strongest partnerships. Only the dream team is named — nobody is ranked
   into weaker squads.
+- **TNTF Wrapped** — a Spotify-style story of each signed-in player's year:
+  games and minutes, record and lucky colours, goals/assists and best night,
+  streaks, partner in crime, nemesis, biggest win, and the Dream team if they
+  made it, ending on a shareable summary. Full-screen slides that move on by
+  themselves (tap right/left, arrow keys), Skip on every one. Pops up once by
+  itself in December and January (remembered per device); any time after, it's
+  on the You page (Overview) to watch again. Only upbeat facts — nobody is
+  told they're bottom of anything.
 - **Fair teams** (Organiser → Team builder) — *Suggest fair teams* checks every
   possible split of the squad and picks the one with the smallest predicted
   goal difference; press again for another equally fair option. Each player's

@@ -2747,6 +2747,148 @@ function render() {
   renderTopbar();
   const screen = SCREENS[tab] || weekScreen;
   $app.innerHTML = demoBanner() + `<main>${screen()}</main>` + proofModal();
+  maybeAutoWrapped();
+}
+
+// ---- TNTF Wrapped ------------------------------------------------------------
+// A Spotify-style story of each player's year: full-screen slides that move on
+// by themselves (or tap right / left), with Skip on every one. It pops up once
+// by itself in December and January; after that it's on the You page. It lives
+// in its own element on <body>, so the app re-rendering underneath (live
+// sign-ups and so on) doesn't restart a slide.
+const WRAPPED_SLIDE_MS = 7000;
+let wrapped = null; // { slides, i, timer, year }
+const wrappedSeenKey = year => `tntf.wrapped.${year}.${state?.me?.id || ''}`;
+function myWrapped(year = logic.wrappedYear()) {
+  if (!state?.me || !history) return null;
+  const c = getChemistry();
+  const dream = c && c.squads && c.squads[0] ? c.squads[0].squad : [];
+  return logic.wrappedStats(state.me.id, history, state.playersById, year, { dreamTeam: dream });
+}
+function maybeAutoWrapped() {
+  if (wrapped || !state?.me || !logic.wrappedSeason() || tab === 'admin' || tab === 'statto') return;
+  const year = logic.wrappedYear();
+  if (lsGet(wrappedSeenKey(year))) return;
+  if (history === null) { ensureHistory(); return; } // re-renders when loaded
+  if (myWrapped(year)) openWrapped(year);
+}
+const wFirst = name => String(name || '').trim().split(/\s+/)[0];
+const wName = id => esc(wFirst(state.playersById[id]?.name));
+const wDate = g => esc(logic.gameDateLabel(g, state.config).replace(/ \d{4}$/, ''));
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function wrappedSlides(w) {
+  const S = [];
+  const slide = (theme, html) => S.push({ theme, html });
+  slide('green', `<div class="w-kicker">TNTF Wrapped</div><div class="w-huge">${w.year}</div>
+    <p class="w-lead">${esc(wFirst(w.name))}, here's your year of Tuesday nights.</p><p class="w-small">Tap to go on →</p>`);
+  const rank = w.appsRank === 1 ? 'Nobody turned up more. Legend.' : w.appsRank <= 5 ? `Only ${w.appsRank - 1} ${w.appsRank === 2 ? 'player' : 'players'} turned up more.` : '';
+  slide('ink', `<div class="w-kicker">You turned up</div><div class="w-huge">${w.played}</div><div class="w-unit">${w.played === 1 ? 'time' : 'times'}</div>
+    <p class="w-lead">${w.attendancePct >= 50 ? `That's ${w.attendancePct}% of the ${w.clubGames} games we played — about` : 'About'} ${(w.played * 60).toLocaleString('en-GB')} minutes on the pitch.</p>
+    ${rank ? `<p class="w-lead"><b>${rank}</b></p>` : ''}
+    ${w.busiestMonth && w.busiestMonth.games > 1 ? `<p class="w-small">Busiest month: ${MONTHS[w.busiestMonth.month]} (${w.busiestMonth.games} games).</p>` : ''}`);
+  if (w.decided) {
+    const r = w.record;
+    const lucky = w.luckySide ? `<p class="w-small">Lucky colours: <b>${w.luckySide === 'bibs' ? 'bibs' : 'non-bibs'}</b> — ${w.side[w.luckySide].w} wins in ${w.side[w.luckySide].n} games.</p>` : '';
+    slide('amber', `<div class="w-kicker">Your record</div><div class="w-huge">${r.w}</div><div class="w-unit">${r.w === 1 ? 'win' : 'wins'}</div>
+      <p class="w-lead">${r.d} ${r.d === 1 ? 'draw' : 'draws'}, ${r.l} ${r.l === 1 ? 'loss' : 'losses'} — you won ${w.winPct}% of your games.</p>${lucky}`);
+  }
+  if (w.logged && (w.goals || w.assists)) {
+    const lead = w.goals ? [w.goals, w.goals === 1 ? 'goal' : 'goals'] : [w.assists, w.assists === 1 ? 'assist' : 'assists'];
+    slide('red', `<div class="w-kicker">${w.goals ? 'In front of goal' : 'The provider'}</div><div class="w-huge">${lead[0]}</div><div class="w-unit">${lead[1]}</div>
+      ${w.goals && w.assists ? `<p class="w-lead">…and ${w.assists} ${w.assists === 1 ? 'assist' : 'assists'}.</p>` : ''}
+      ${w.bestGoals && w.bestGoals.goals > 1 ? `<p class="w-lead">Best night: <b>${w.bestGoals.goals} goals</b> on ${wDate(w.bestGoals.game)}.</p>` : ''}
+      ${w.motm ? `<p class="w-lead">Man of the match ${w.motm === 1 ? 'once' : `${w.motm} times`}.</p>` : ''}
+      <p class="w-small">From the ${w.logged} ${w.logged === 1 ? 'game' : 'games'} where goals were logged.</p>`);
+  } else if (w.motm) {
+    slide('red', `<div class="w-kicker">Man of the match</div><div class="w-huge">${w.motm}×</div><p class="w-lead">Not bad at all.</p>`);
+  }
+  if (w.bestWinRun >= 2 || w.bestAttRun >= 3) {
+    slide('blue', `<div class="w-kicker">On a roll</div>
+      ${w.bestWinRun >= 2 ? `<div class="w-big">${w.bestWinRun} wins in a row</div><p class="w-lead">Your longest winning run.</p>` : ''}
+      ${w.bestAttRun >= 3 ? `<div class="w-big">${w.bestAttRun} games straight</div><p class="w-lead">Your longest run without missing a Tuesday.</p>` : ''}`);
+  }
+  if (w.sidekick) {
+    const wp = w.winningPartner && w.winningPartner.id !== w.sidekick.id ? w.winningPartner : null;
+    slide('green', `<div class="w-kicker">Your partner in crime</div><div class="w-big">${wName(w.sidekick.id)}</div>
+      <p class="w-lead">${w.sidekick.n} games on the same side${w.sidekick.w ? ` — and ${w.sidekick.w} ${w.sidekick.w === 1 ? 'win' : 'wins'} together` : ''}.</p>
+      ${wp ? `<p class="w-lead">Best results with <b>${wName(wp.id)}</b>: won ${wp.w} of ${wp.n} together.</p>` : ''}`);
+  }
+  if (w.nemesis) {
+    const fav = w.favourite && w.favourite.id !== w.nemesis.id ? w.favourite : null;
+    slide('ink', `<div class="w-kicker">Your nemesis</div><div class="w-big">${wName(w.nemesis.id)}</div>
+      <p class="w-lead">Beat you ${w.nemesis.l} ${w.nemesis.l === 1 ? 'time' : 'times'} in ${w.nemesis.n} games against each other.</p>
+      ${fav ? `<p class="w-lead">…but you had the better of <b>${wName(fav.id)}</b>: ${fav.w} ${fav.w === 1 ? 'win' : 'wins'} against them.</p>` : '<p class="w-small">Revenge in the new year?</p>'}`);
+  }
+  if (w.biggestWin) {
+    slide('amber', `<div class="w-kicker">Your biggest win</div><div class="w-huge">${w.biggestWin.gf}–${w.biggestWin.ga}</div>
+      <p class="w-lead">On ${wDate(w.biggestWin.game)}. A night to remember.</p>`);
+  }
+  if (w.inDreamTeam) {
+    slide('green', `<div class="w-kicker">And finally…</div><div class="w-big">You made the Dream team</div>
+      <p class="w-lead">On the numbers, you're in the best seven at TNTF. See it on the Dream team page.</p>`);
+  }
+  const tiles = [[w.played, 'games'], [w.record.w, 'wins'], ...(w.logged && w.goals ? [[w.goals, 'goals']] : []), [`${w.winPct}%`, 'won'], ...(w.sidekick ? [[wName(w.sidekick.id), 'partner in crime']] : [])];
+  slide('ink final', `<div class="w-kicker">${esc(wFirst(w.name))}'s ${w.year} at TNTF</div>
+    <div class="w-tiles">${tiles.map(([n, l]) => `<div class="w-tile"><div class="w-tile-n">${n}</div><div class="w-tile-l">${l}</div></div>`).join('')}</div>
+    <div class="w-actions">
+      <button type="button" class="w-btn" onclick="event.stopPropagation();shareWrapped()">Share</button>
+      <button type="button" class="w-btn ghost" onclick="event.stopPropagation();wrappedGo(0)">Watch again</button>
+      <button type="button" class="w-btn ghost" onclick="event.stopPropagation();closeWrapped()">Done</button>
+    </div>
+    <p class="w-small">You can watch it again any time from the You page.</p>`);
+  return S;
+}
+function openWrapped(year = logic.wrappedYear()) {
+  const w = myWrapped(year);
+  if (!w) return toast('No games for you that year yet', true);
+  lsSet(wrappedSeenKey(year), '1'); // seen once it's opened, even if skipped
+  wrapped = { w, slides: wrappedSlides(w), i: 0, timer: null };
+  renderWrapped();
+}
+function renderWrapped() {
+  let el = document.getElementById('wrapped');
+  if (!wrapped) { if (el) el.remove(); document.body.classList.remove('w-open'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'wrapped'; document.body.appendChild(el); }
+  document.body.classList.add('w-open');
+  const { slides, i } = wrapped, s = slides[i], last = i === slides.length - 1;
+  el.className = `w-wrap w-${s.theme.split(' ')[0]}`;
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', `TNTF Wrapped ${wrapped.w.year}`);
+  el.innerHTML = `<div class="w-bars">${slides.map((_, k) => `<span class="w-bar${k < i ? ' done' : ''}"><i${k === i && !last ? ` style="animation-duration:${WRAPPED_SLIDE_MS}ms"` : ''}${k === i ? ' class="run"' : ''}></i></span>`).join('')}</div>
+    <button type="button" class="w-skip" onclick="closeWrapped()">${last ? 'Close' : 'Skip'} ✕</button>
+    <div class="w-tap w-prev" onclick="wrappedGo(${i - 1})" aria-label="Back"></div>
+    <div class="w-tap w-next" onclick="wrappedGo(${i + 1})" aria-label="Next"></div>
+    <div class="w-slide" aria-live="polite">${s.html}</div>`;
+  clearTimeout(wrapped.timer);
+  if (!last) wrapped.timer = setTimeout(() => window.wrappedGo(wrapped.i + 1), WRAPPED_SLIDE_MS);
+}
+window.wrappedGo = i => { if (!wrapped) return; wrapped.i = Math.max(0, Math.min(wrapped.slides.length - 1, i)); renderWrapped(); };
+window.closeWrapped = () => { if (wrapped) clearTimeout(wrapped.timer); wrapped = null; renderWrapped(); };
+window.openWrapped = year => { if (history === null) { ensureHistory(); return toast('Loading your year — tap again in a moment'); } openWrapped(year); };
+window.shareWrapped = async () => {
+  if (!wrapped) return;
+  const w = wrapped.w;
+  const text = `My TNTF ${w.year}: ${w.played} games, ${w.record.w} wins${w.logged && w.goals ? `, ${w.goals} goals` : ''}${w.sidekick ? `, partner in crime ${wFirst(state.playersById[w.sidekick.id]?.name)}` : ''}. ⚽`;
+  try {
+    if (navigator.share) { await navigator.share({ text, url: location.href.split('#')[0] }); return; }
+    await navigator.clipboard.writeText(text); toast('Copied — paste it in the group');
+  } catch { /* cancelled */ }
+};
+document.addEventListener('keydown', e => {
+  if (!wrapped) return;
+  if (e.key === 'Escape') window.closeWrapped();
+  else if (e.key === 'ArrowRight' || e.key === ' ') window.wrappedGo(wrapped.i + 1);
+  else if (e.key === 'ArrowLeft') window.wrappedGo(wrapped.i - 1);
+});
+// You page: replay this year's (or last year's) Wrapped.
+function wrappedCard() {
+  if (!history) return '';
+  const year = logic.wrappedYear();
+  if (!myWrapped(year)) return '';
+  return `<div class="card wrapped-card">
+    <div class="wrapped-card-row"><div><div class="w-card-kicker">TNTF Wrapped</div><h2>Your ${year}</h2>
+      <p class="hint" style="margin:2px 0 0">Your year of Tuesday nights — games, wins, goals, partner in crime and more.</p></div>
+      <button class="btn-primary" onclick="openWrapped(${year})">Play ▶</button></div>
+  </div>`;
 }
 
 // Full-screen viewer for one player's proof of payment (player or organiser).
@@ -2993,7 +3135,7 @@ function youSection(me, { notif, account, finalAccountAction }) {
     case 'settings':
       return `${notif}${account}${installScreen()}${finalAccountAction}`;
     default:
-      return (formRecordCard(me) + recordStatsCard(me, true)) || empty('Your numbers appear here once you\'ve played a game.');
+      return (wrappedCard() + formRecordCard(me) + recordStatsCard(me, true)) || empty('Your numbers appear here once you\'ve played a game.');
   }
 }
 window.setYouTab = (t) => { youTab = YOU_TABS.some(([k]) => k === t) ? t : 'overview'; render(); };
