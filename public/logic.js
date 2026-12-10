@@ -1580,3 +1580,80 @@ export function fairTeams(ids = [], strengths = {}, model = null, { tolerance = 
     return { bibs, nonbibs, bibsRating: f.ra, nonbibsRating: f.rb, gap: f.gap };
   });
 }
+
+// --- TNTF Wrapped: a player's year in numbers ---------------------------------
+// Which year's Wrapped is current: December shows this year's; until the next
+// December it's last year's. It pops up by itself in December and January.
+export function wrappedYear(now = new Date()) {
+  return now.getMonth() === 11 ? now.getFullYear() : now.getFullYear() - 1;
+}
+export function wrappedSeason(now = new Date()) {
+  return now.getMonth() === 11 || now.getMonth() === 0;
+}
+const gameWhen = g => new Date(g.kickoffAt || (g.date ? `${g.date}T12:00:00Z` : g.completedAt || 0));
+
+// Everything a player's Wrapped needs, from the club's played games. Only
+// positive or playful facts: no rankings of who's worst. Returns null if they
+// didn't play that year.
+export function wrappedStats(playerId, games = [], playersById = {}, year = wrappedYear(), { dreamTeam = [] } = {}) {
+  const inYear = (games || []).filter(g => g && g.status === 'completed' && gameWhen(g).getFullYear() === year)
+    .sort((a, b) => gameWhen(a) - gameWhen(b));
+  const scored = g => g.teams && g.scores && Number.isFinite(Number(g.scores.bibs)) && Number.isFinite(Number(g.scores.nonbibs));
+  const sideOf = (g, id) => (g.teams?.bibs || []).includes(id) ? 'bibs' : (g.teams?.nonbibs || []).includes(id) ? 'nonbibs' : null;
+  const mine = inYear.filter(g => sideOf(g, playerId));
+  if (!mine.length) return null;
+  const club = inYear.length;
+  const res = { w: 0, d: 0, l: 0 }, side = { bibs: { w: 0, d: 0, l: 0, n: 0 }, nonbibs: { w: 0, d: 0, l: 0, n: 0 } };
+  let goals = 0, assists = 0, logged = 0, motm = 0, bestGoals = null, biggestWin = null;
+  let winRun = 0, bestWinRun = 0, attRun = 0, bestAttRun = 0;
+  const together = {}, against = {}, months = {};
+  for (const g of inYear) {
+    const s = sideOf(g, playerId);
+    if (!s) { attRun = 0; continue; }
+    attRun++; bestAttRun = Math.max(bestAttRun, attRun);
+    const m = gameWhen(g).getMonth(); months[m] = (months[m] || 0) + 1;
+    const line = playerLine(g, playerId);
+    if (line.source) { logged++; goals += line.g; assists += line.a; if (line.g > 0 && (!bestGoals || line.g > bestGoals.goals)) bestGoals = { goals: line.g, game: g }; }
+    if (isMotm(g, playerId)) motm++;
+    if (!scored(g)) continue;
+    const other = s === 'bibs' ? 'nonbibs' : 'bibs';
+    const gf = Number(g.scores[s]), ga = Number(g.scores[other]);
+    const o = gf > ga ? 'w' : gf < ga ? 'l' : 'd';
+    res[o]++; side[s][o]++; side[s].n++;
+    winRun = o === 'w' ? winRun + 1 : 0; bestWinRun = Math.max(bestWinRun, winRun);
+    if (o === 'w' && (!biggestWin || gf - ga > biggestWin.margin)) biggestWin = { margin: gf - ga, gf, ga, game: g };
+    for (const t of g.teams[s]) if (t !== playerId) { const r = (together[t] ||= { id: t, n: 0, w: 0 }); r.n++; if (o === 'w') r.w++; }
+    for (const t of g.teams[other]) { const r = (against[t] ||= { id: t, n: 0, l: 0, w: 0 }); r.n++; if (o === 'l') r.l++; if (o === 'w') r.w++; }
+  }
+  const named = id => playersById[id] && !playersById[id].guest;
+  const byName = (a, b) => String(playersById[a.id]?.name).localeCompare(String(playersById[b.id]?.name));
+  const sidekick = Object.values(together).filter(r => named(r.id)).sort((a, b) => b.n - a.n || byName(a, b))[0] || null;
+  const winningPartner = Object.values(together).filter(r => named(r.id) && r.n >= 3 && r.w > 0)
+    .sort((a, b) => b.w / b.n - a.w / a.n || b.n - a.n || byName(a, b))[0] || null;
+  const nemesis = Object.values(against).filter(r => named(r.id) && r.n >= 3 && r.l > 0)
+    .sort((a, b) => b.l - a.l || b.l / b.n - a.l / a.n || byName(a, b))[0] || null;
+  const favourite = Object.values(against).filter(r => named(r.id) && r.n >= 3 && r.w > 0)
+    .sort((a, b) => b.w - a.w || byName(a, b))[0] || null;
+  const busiest = Object.entries(months).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+  // Appearances league: only ever shown when it's good news (top 5).
+  const apps = {};
+  for (const g of inYear) for (const id of new Set([...(g.teams?.bibs || []), ...(g.teams?.nonbibs || [])])) apps[id] = (apps[id] || 0) + 1;
+  const appsRank = 1 + Object.entries(apps).filter(([id, n]) => id !== playerId && n > apps[playerId] && named(id)).length;
+  const decided = res.w + res.d + res.l;
+  const sides = ['bibs', 'nonbibs'].filter(k => side[k].n >= 3);
+  const luckySide = sides.length === 2
+    ? (side.bibs.w / side.bibs.n === side.nonbibs.w / side.nonbibs.n ? null : (side.bibs.w / side.bibs.n > side.nonbibs.w / side.nonbibs.n ? 'bibs' : 'nonbibs'))
+    : null;
+  return {
+    year, name: playersById[playerId]?.name || '', played: mine.length, clubGames: club,
+    attendancePct: club ? Math.round(mine.length / club * 100) : 0,
+    firstGame: mine[0], lastGame: mine[mine.length - 1],
+    record: res, decided, winPct: decided ? Math.round(res.w / decided * 100) : 0,
+    side, luckySide,
+    goals, assists, logged, motm, bestGoals, biggestWin,
+    bestWinRun, bestAttRun,
+    sidekick, winningPartner, nemesis, favourite,
+    busiestMonth: busiest ? { month: Number(busiest[0]), games: busiest[1] } : null,
+    appsRank, inDreamTeam: dreamTeam.includes(playerId)
+  };
+}

@@ -1307,4 +1307,34 @@ console.log('\nFair teams: goals per game');
   ok('goals never outweigh the organiser\'s ratings', st2.a.strength >= st2.b.strength - 1e-9);
 }
 
+console.log('\nTNTF Wrapped');
+{
+  ok('December shows this year', logic.wrappedYear(new Date('2026-12-10')) === 2026);
+  ok('the rest of the year shows last year', logic.wrappedYear(new Date('2027-01-15')) === 2026 && logic.wrappedYear(new Date('2027-06-01')) === 2026);
+  ok('pops up in Dec and Jan only', logic.wrappedSeason(new Date('2026-12-01')) && logic.wrappedSeason(new Date('2027-01-31')) && !logic.wrappedSeason(new Date('2027-02-01')));
+  const players = Object.fromEntries('abcdef'.split('').map(id => [id, { id, name: id.toUpperCase() }]));
+  const g = (d, bibs, nonbibs, sb, sn, extra = {}) => ({ status: 'completed', kickoffAt: `${d}T19:00:00Z`, teams: { bibs, nonbibs }, scores: { bibs: sb, nonbibs: sn }, ...extra });
+  const games = [
+    g('2025-12-30', ['a', 'b'], ['c', 'd'], 9, 0),                      // last year: ignored
+    g('2026-03-03', ['a', 'b'], ['c', 'd'], 5, 1, { goals: { a: 3 } }),  // win by 4, hat-trick
+    g('2026-03-10', ['a', 'b'], ['c', 'e'], 2, 1, { motm: ['a'] }),       // win
+    g('2026-03-17', ['c', 'd'], ['e', 'f'], 1, 1),                        // a missed it
+    g('2026-04-07', ['a', 'c'], ['b', 'd'], 0, 2),                        // loss to b & d
+    g('2026-04-14', ['a', 'e'], ['b', 'd'], 1, 3),                        // loss to b & d
+    g('2026-04-21', ['a', 'f'], ['b', 'd'], 2, 4),                        // loss to b & d
+    { status: 'open', kickoffAt: '2026-12-15T19:00:00Z', teams: { bibs: ['a'], nonbibs: ['b'] } }
+  ];
+  const w = logic.wrappedStats('a', games, players, 2026, { dreamTeam: ['a', 'b'] });
+  ok('counts only this year\'s played games', w.played === 5 && w.clubGames === 6 && w.attendancePct === 83);
+  ok('record', w.record.w === 2 && w.record.l === 3 && w.record.d === 0 && w.winPct === 40);
+  ok('goals, best game, man of the match', w.goals === 3 && w.bestGoals.goals === 3 && w.motm === 1);
+  ok('biggest win', w.biggestWin.margin === 4 && w.biggestWin.gf === 5);
+  ok('streaks', w.bestWinRun === 2 && w.bestAttRun === 3);
+  ok('sidekick is who they played with most', w.sidekick.id === 'b' && w.sidekick.n === 2);
+  ok('nemesis: most defeats, then the higher share (b beat them 3 of 3)', w.nemesis && w.nemesis.id === 'b' && w.nemesis.l === 3 && w.nemesis.n === 3);
+  ok('dream team flag', w.inDreamTeam === true);
+  ok('busiest month', w.busiestMonth.month === 3 && w.busiestMonth.games === 3);
+  ok('no Wrapped if they didn\'t play that year', logic.wrappedStats('f', games, players, 2025) === null);
+}
+
 console.log(`\n${pass} checks passed ✅`);
