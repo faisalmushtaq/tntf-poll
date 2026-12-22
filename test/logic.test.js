@@ -1,6 +1,7 @@
 // Minimal assertions for the selection/penalty logic. Run: npm test
 import assert from 'node:assert';
 import * as logic from '../public/logic.js';
+import * as sheet from '../public/import.js';
 import { __testGameRefs } from '../public/db.js';
 
 let pass = 0;
@@ -1349,6 +1350,37 @@ console.log('\nPitch price');
   ok('line-up message: £70 split 10 ways = £7 each', ann.pitchCost === 70 && logic.perPlayerCost(ann) === 7);
   const own = logic.buildAnnouncement('lineup', { game: { id: 'g', capacity: 14, pitchCost: 84 }, teams: { bibs: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], nonbibs: ['h', 'i', 'j', 'k', 'l', 'm', 'n'] }, config: {} });
   ok('…and a set price is what\'s split', own.pitchCost === 84 && logic.perPlayerCost(own) === 6);
+}
+
+console.log('\nShort names that never clash');
+{
+  const P = (id, name, createdAt) => [id, { id, name, createdAt }];
+  const ps = Object.fromEntries([P('te', 'Tom Exon'), P('tc', 'Tom Clapham'), P('s', 'Suki'), P('dl', 'Darren Ellis'), P('de', 'Dan Ellis'), P('j1', 'Jo Bloggs', '2026-01-01'), P('j2', 'Jo Bloggs', '2026-05-01'), P('ta', 'Tom Abbott'), P('tb', 'Tom Abel')]);
+  const n = logic.shortNames(ps);
+  ok('first names when unique', n.first.s === 'Suki' && n.first.dl === 'Darren');
+  ok('two Toms → initials', n.first.te === 'Tom E.' && n.first.tc === 'Tom C.');
+  ok('same initial too → full surname', n.first.ta === 'Tom Abbott' && n.first.tb === 'Tom Abel');
+  ok('initial style: "T. Exon", single names as they are', n.initial.te === 'T. Exon' && n.initial.s === 'Suki');
+  ok('initial style clash ("D. Ellis" ×2) → full names', n.initial.dl === 'Darren Ellis' && n.initial.de === 'Dan Ellis');
+  ok('identical full names are numbered, oldest first', n.first.j1 === 'Jo Bloggs' && n.first.j2 === 'Jo Bloggs (2)' && n.initial.j2 === 'Jo Bloggs (2)');
+  const all = Object.values(n.first).map(x => x.toLowerCase());
+  ok('every label is unique', new Set(all).size === all.length && new Set(Object.values(n.initial)).size === Object.values(n.initial).length);
+  const solo = logic.shortNames({ t: { id: 't', name: 'Tom' }, te: { id: 'te', name: 'Tom Exon' } });
+  ok('a one-word "Tom" and "Tom Exon" stay apart', solo.first.t === 'Tom' && solo.first.te === 'Tom E.');
+  ok('empty roster is fine', Object.keys(logic.shortNames({}).first).length === 0);
+}
+
+console.log('\nImporting names when two people share one');
+{
+  const players = { te: { id: 'te', name: 'Tom Exon' }, tc: { id: 'tc', name: 'Tom Clapham' }, s: { id: 's', name: 'Suki' }, h: { id: 'h', name: 'Hamad Sabir' } };
+  const rows = 'Player, Fitness, Skill, Strength, Speed\nTom E., 15, 15, 15, 15\nT. Clapham, 12, 12, 12, 12\nTom, 9, 9, 9, 9\nSuki Singh, 14, 14, 14, 14\nHamad, 16, 16, 16, 16';
+  const r = sheet.resolveRatings(sheet.parseRatingsSheet(rows), { players });
+  const got = r.byPlayer || r.resolved || r;
+  const has = id => Object.prototype.hasOwnProperty.call(got, id);
+  ok('"Tom E." finds Tom Exon', has('te') && got.te.fitness === 15);
+  ok('"T. Clapham" finds Tom Clapham', has('tc') && got.tc.fitness === 12);
+  ok('a bare "Tom" is left unmatched, not guessed', JSON.stringify(r).includes('"Tom"') && !(has('te') && got.te.fitness === 9) && !(has('tc') && got.tc.fitness === 9));
+  ok('unique first names still match ("Hamad", "Suki Singh" → Suki)', has('h') && has('s'));
 }
 
 console.log(`\n${pass} checks passed ✅`);

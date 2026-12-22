@@ -137,20 +137,32 @@ export function normDate(s) {
   return null;
 }
 
+// Names a sheet might use for someone: the full name, "Tom E." and "T. Exon"
+// (punctuation is stripped, so those arrive as "tom e" and "t exon"), or just
+// the first name. Each is only used if it points to exactly one player — so
+// with two Toms, "Tom" alone is left for the organiser to sort out, while
+// "Tom E." or "T. Exon" still finds the right one.
 function playerIndex(players) {
-  const full = {}, first = {};
+  const full = {}, alias = {}, first = {};
   for (const p of Object.values(players || {})) {
     const n = normName(p.name);
     if (!n) continue;
     (full[n] ||= []).push(p.id);
-    (first[n.split(' ')[0]] ||= []).push(p.id);
+    const [f, ...rest] = n.split(' ');
+    (first[f] ||= []).push(p.id);
+    if (rest.length) {
+      for (const k of new Set([`${f} ${rest[0][0]}`, `${f[0]} ${rest.join(' ')}`, `${f} ${rest[rest.length - 1][0]}`])) (alias[k] ||= []).push(p.id);
+    }
   }
-  return { full, first };
+  return { full, alias, first };
 }
 function matchPlayer(raw, idx) {
   const n = normName(raw);
   if (idx.full[n] && idx.full[n].length === 1) return idx.full[n][0];
   if (idx.full[n] && idx.full[n].length > 1) return null; // ambiguous full name
+  const al = idx.alias[n] && [...new Set(idx.alias[n])];
+  if (al && al.length === 1) return al[0];
+  if (al && al.length > 1) return null; // "Tom E." but two Tom E.s
   const f = n.split(' ')[0];
   if (idx.first[f] && idx.first[f].length === 1) return idx.first[f][0];
   return null;
