@@ -1669,3 +1669,50 @@ export function wrappedStats(playerId, games = [], playersById = {}, year = wrap
     appsRank, inDreamTeam: dreamTeam.includes(playerId)
   };
 }
+
+// --- short names that never clash ---------------------------------------------
+// Two players can share a first name (two Toms), or even a whole name. Every
+// short form of a name on the site comes from here, worked out across the
+// whole roster so the same person always gets the same label:
+//   first   — "Tom" → "Tom E." if another Tom → "Tom Exon" if the initial
+//             clashes too → the full name;
+//   initial — "T. Exon" (or just "Suki") → the full name if that clashes.
+// Players with exactly the same full name are numbered: "Tom Exon (2)".
+export function shortNames(playersById = {}) {
+  const people = Object.values(playersById || {}).filter(p => p && p.id && String(p.name || '').trim());
+  const parts = Object.fromEntries(people.map(p => {
+    const t = String(p.name).trim().split(/\s+/);
+    return [p.id, { first: t[0], rest: t.slice(1).join(' '), full: t.join(' ') }];
+  }));
+  const ladders = {
+    first: ({ first, rest, full }) => [first, rest ? `${first} ${rest[0]}.` : first, rest ? `${first} ${rest}` : first, full],
+    initial: ({ first, rest, full }) => [rest ? `${first[0]}. ${rest}` : first, full]
+  };
+  const out = {};
+  for (const [style, ladder] of Object.entries(ladders)) {
+    const steps = Object.fromEntries(people.map(p => [p.id, ladder(parts[p.id])]));
+    const level = Object.fromEntries(people.map(p => [p.id, 0]));
+    // Anyone whose label is shared moves one rung up, until nobody clashes or
+    // nobody can move.
+    for (let moved = true; moved;) {
+      moved = false;
+      const by = {};
+      for (const p of people) (by[steps[p.id][level[p.id]].toLowerCase()] ||= []).push(p.id);
+      for (const ids of Object.values(by)) {
+        if (ids.length < 2) continue;
+        for (const id of ids) if (level[id] < steps[id].length - 1) { level[id]++; moved = true; }
+      }
+    }
+    const label = Object.fromEntries(people.map(p => [p.id, steps[p.id][level[p.id]]]));
+    // Still the same (identical full names): number them in a stable order.
+    const groups = {};
+    for (const p of people) (groups[label[p.id].toLowerCase()] ||= []).push(p);
+    for (const g of Object.values(groups)) {
+      if (g.length < 2) continue;
+      g.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || String(a.id).localeCompare(String(b.id)));
+      g.forEach((p, i) => { if (i) label[p.id] = `${label[p.id]} (${i + 1})`; });
+    }
+    out[style] = label;
+  }
+  return out;
+}

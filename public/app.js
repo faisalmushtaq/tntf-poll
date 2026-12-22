@@ -448,7 +448,7 @@ function weekScreen() {
       ${squadLineup(g)}
       ${g.waitlist.length ? `<div class="lu-head sub">Reserves</div>${renderLineup(g.waitlist, g.capacity + 1, 'reserve')}` : ''}
       ${g.unavailable.length ? `<div class="lu-head sub">Can't make it this week (${g.unavailable.length})</div>
-        <div class="unavail-list">${g.unavailable.map(u => `<span class="unavail-chip${u.playerId === state.me?.id ? ' me' : ''}">${esc(abbrev(u.name))}</span>`).join('')}</div>` : ''}
+        <div class="unavail-list">${g.unavailable.map(u => `<span class="unavail-chip${u.playerId === state.me?.id ? ' me' : ''}">${esc(shortName(u.playerId, 'initial', u.name))}</span>`).join('')}</div>` : ''}
     </div>`;
 }
 
@@ -746,7 +746,7 @@ function teamsCard(g) {
       ${ids.map((id, i) => {
         const p = state.playersById[id];
         const me = id === state.me?.id;
-        return `<div class="lu-row${me ? ' me' : ''}"><span class="lu-num">${i + 1}</span><span class="lu-name">${p ? playerLink(id, esc(abbrev(p.name))) : '—'}${me ? ' <span class="you">you</span>' : ''}</span></div>`;
+        return `<div class="lu-row${me ? ' me' : ''}"><span class="lu-num">${i + 1}</span><span class="lu-name">${p ? playerLink(id, esc(shortName(id, 'initial', p.name))) : '—'}${me ? ' <span class="you">you</span>' : ''}</span></div>`;
       }).join('')}
     </div>`;
   return `<div class="card">
@@ -764,7 +764,7 @@ function lastResultCard(g) {
   const hasScore = Number.isFinite(b) && Number.isFinite(n);
   const res = !hasScore ? '' : b > n ? 'Bibs win' : n > b ? 'Non-bibs win' : 'Draw';
   const size = Math.max(g.teams?.bibs?.length || 0, g.teams?.nonbibs?.length || 0);
-  const scorerChip = (id, v) => `<span class="scorer">${playerLink(id, esc(abbrev(state.playersById[id]?.name || '—')))}${v > 1 ? ` <span class="mult">×${v}</span>` : ''}</span>`;
+  const scorerChip = (id, v) => `<span class="scorer">${playerLink(id, esc(shortName(id, 'initial', state.playersById[id]?.name || '—')))}${v > 1 ? ` <span class="mult">×${v}</span>` : ''}</span>`;
   const scorers = logic.gameScorers(g).map(([id, v]) => scorerChip(id, v)).join(', ');
   const ownGoals = g.ownGoals && Object.keys(g.ownGoals).length
     ? Object.entries(g.ownGoals).filter(([, v]) => Number(v) > 0).map(([id, v]) => scorerChip(id, v)).join(', ')
@@ -810,6 +810,20 @@ function lastResultCard(g) {
 function abbrev(name) {
   const parts = String(name).trim().split(/\s+/);
   return parts.length < 2 ? name : `${parts[0][0]}. ${parts.slice(1).join(' ')}`;
+}
+// Clash-free short names for a player id (logic.shortNames), worked out across
+// the whole roster so two Toms never look the same: style 'initial' gives
+// "T. Exon" (or "Tom Exon" if that clashes), 'first' gives "Tom E.". Falls back
+// to `name` for someone not on the roster.
+let shortNameCache = null, shortNameFor = null, shortNameCount = -1;
+function shortName(id, style = 'initial', name = '') {
+  const pb = state?.playersById || {};
+  const count = Object.keys(pb).length;
+  if (shortNameFor !== pb || shortNameCount !== count) { shortNameCache = logic.shortNames(pb); shortNameFor = pb; shortNameCount = count; }
+  const hit = shortNameCache[style]?.[id];
+  if (hit) return hit;
+  const n = name || pb[id]?.name || '—';
+  return style === 'first' ? String(n).trim().split(/\s+/)[0] : abbrev(n);
 }
 // A tappable player name → opens their public profile. `labelHtml` is already
 // escaped/formatted; pass a falsy id to render plain text (no link).
@@ -858,7 +872,7 @@ function renderLineup(list, startNum, badgeMode) {
       ? `<span class="lu-badge amber">${ordinal(idx + 1)}</span>`
       : `<span class="lu-badge" title="loyalty">${p.loyalty}</span>`;
     const you = p.playerId === state.me?.id ? ' <span class="you">you</span>' : '';
-    return `<div class="lu-row${meCls}"><span class="lu-num">${n}</span><span class="lu-name">${playerLink(p.playerId, esc(abbrev(p.name)))}${you}${half}</span>${badge}</div>`;
+    return `<div class="lu-row${meCls}"><span class="lu-num">${n}</span><span class="lu-name">${playerLink(p.playerId, esc(shortName(p.playerId, 'initial', p.name)))}${you}${half}</span>${badge}</div>`;
   };
   const left = list.slice(0, half).map((p, i) => row(p, startNum + i, i)).join('');
   const right = list.slice(half).map((p, i) => row(p, startNum + half + i, half + i)).join('');
@@ -1100,12 +1114,8 @@ function chemLayout(ids, links, squadOf) {
   }
   return pos;
 }
-// First name, plus the surname's initial when two regulars share it ("Tom E.").
-function firstName(id) {
-  const parts = String(state.playersById[id]?.name || '?').trim().split(/\s+/);
-  const clash = chemCache && chemCache.regulars.some(o => o !== id && String(state.playersById[o]?.name || '').trim().split(/\s+/)[0] === parts[0]);
-  return clash && parts[1] ? `${parts[0]} ${parts[1][0]}.` : parts[0];
-}
+// First name, made unique across the roster ("Tom E." / "Tom C.").
+const firstName = id => shortName(id, 'first');
 const signed = x => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}`;
 // A folded "What does this mean?" box under each part of the Dream team page.
 const explainBox = (title, body) => `<details class="fold-sec chem-explain"><summary>${title}</summary>${body}</details>`;
@@ -1489,7 +1499,7 @@ function gameDetailScreen() {
 
   // "Name ×N" per scorer, abbreviated (S. Rodaina) and kept whole so the line
   // wraps between scorers, never mid-name.
-  const scorerChip = (id, v) => `<span class="scorer">${playerLink(id, esc(abbrev(state.playersById[id]?.name || '—')))}${v > 1 ? ` <span class="mult">×${v}</span>` : ''}</span>`;
+  const scorerChip = (id, v) => `<span class="scorer">${playerLink(id, esc(shortName(id, 'initial', state.playersById[id]?.name || '—')))}${v > 1 ? ` <span class="mult">×${v}</span>` : ''}</span>`;
   const scorers = logic.gameScorers(g).map(([id, v]) => scorerChip(id, v)).join(', ');
   const scorersLine = scorers ? `<p class="hint center scorers-line" style="margin-top:4px">${ICON('icon-goal', 'inline-ico')} ${scorers}</p>` : '';
   const ogs = g.ownGoals && Object.keys(g.ownGoals).length
@@ -2803,7 +2813,7 @@ function maybeAutoWrapped() {
   if (myWrapped(year)) openWrapped(year);
 }
 const wFirst = name => String(name || '').trim().split(/\s+/)[0];
-const wName = id => esc(wFirst(state.playersById[id]?.name));
+const wName = id => esc(shortName(id, 'first'));
 const wDate = g => esc(logic.gameDateLabel(g, state.config).replace(/ \d{4}$/, ''));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function wrappedSlides(w) {
@@ -2897,7 +2907,7 @@ window.openWrapped = year => { if (history === null) { ensureHistory(); return t
 window.shareWrapped = async () => {
   if (!wrapped) return;
   const w = wrapped.w;
-  const text = `My TNTF ${w.year}: ${w.played} games, ${w.record.w} wins${w.logged && w.goals ? `, ${w.goals} goals` : ''}${w.sidekick ? `, partner in crime ${wFirst(state.playersById[w.sidekick.id]?.name)}` : ''}. ⚽`;
+  const text = `My TNTF ${w.year}: ${w.played} games, ${w.record.w} wins${w.logged && w.goals ? `, ${w.goals} goals` : ''}${w.sidekick ? `, partner in crime ${shortName(w.sidekick.id, 'first')}` : ''}. ⚽`;
   try {
     if (navigator.share) { await navigator.share({ text, url: location.href.split('#')[0] }); return; }
     await navigator.clipboard.writeText(text); toast('Copied — paste it in the group');
