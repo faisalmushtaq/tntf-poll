@@ -191,7 +191,7 @@ function buildView() {
       return out;
     })();
     game = {
-      id: g.id, status: g.status, dateLabel: g.dateLabel, kickoffAt: g.kickoffAt,
+      id: g.id, status: g.status, dateLabel: g.dateLabel, kickoffAt: g.kickoffAt, pitchCost: g.pitchCost,
       capacity: cap, capacityLocked: !!g.capacityLocked,
       // Short of the 13 needed to keep 7-a-side before the squad deadline? Then
       // anyone below 10th could drop to the bench at the deadline (5-a-side).
@@ -615,6 +615,33 @@ function paymentsAdmin(g) {
     <p class="hint" style="margin-top:-2px">Players upload a screenshot of their transfer, which ticks them off — tap <b>proof</b> to check it, and untick anyone whose doesn't add up. Tap <b>mark paid</b> to record cash on the night. Tracks your team re-selections, and anyone who's already paid stays listed.</p>
     <div class="pay-list">${rows || '<div class="empty">No one confirmed yet.</div>'}</div>`;
 }
+
+// Organiser: this week's pitch price. Defaults by format (5-a-side pitch for a
+// squad of 10 or fewer); set it here for a different pitch or a one-off deal.
+function pitchPriceSection(g) {
+  const c = logic.withDefaults(state.config);
+  const own = typeof g.pitchCost === 'number';
+  const cost = logic.gamePitchCost(g, c);
+  const five = (Number(g.capacity) || 14) <= 10;
+  const per = g.capacity ? cost / g.capacity : 0;
+  return `<div class="section-title">Pitch price</div>
+    <p class="hint" style="margin-top:-2px"><b>£${cost.toFixed(2)}</b> this week${own ? ' (set for this game)' : ` — the default for ${five ? 'a 5-a-side' : 'the usual'} pitch`} · about <b>£${per.toFixed(2)} each</b> across ${g.capacity}. On a different pitch? Change it for this week only — it updates the line-up message too.</p>
+    <div class="btn-row">
+      <input id="pitchCostGame" type="number" inputmode="decimal" min="0" step="0.01" value="${cost.toFixed(2)}" />
+      <button class="btn-ghost" onclick="savePitchCost('${g.id}')">Set price</button>
+      ${own ? `<button class="btn-ghost" onclick="resetPitchCost('${g.id}')">Use default</button>` : ''}
+    </div>`;
+}
+window.savePitchCost = async (id) => {
+  const v = Number(document.getElementById('pitchCostGame')?.value);
+  if (!Number.isFinite(v) || v < 0) return toast('Enter a price in £, e.g. 70', true);
+  try { await db.setPitchCost(id, Math.round(v * 100) / 100); toast(`Pitch price set to £${v.toFixed(2)} for this game`); }
+  catch (e) { toast(e.message, true); }
+};
+window.resetPitchCost = async (id) => {
+  try { await db.setPitchCost(id, null); toast('Back to the default price'); }
+  catch (e) { toast(e.message, true); }
+};
 
 // Organiser: "we're short" call-out — email + push to everyone who hasn't
 // answered the poll yet (not those in, nor those who've said they're out).
@@ -2285,6 +2312,7 @@ function adminScreen() {
         <input id="capCustom" type="number" inputmode="numeric" min="2" value="${g.capacity}" />
         <button class="btn-ghost" onclick="setCapacityCustom('${g.id}')">Set custom</button>
       </div>
+      ${pitchPriceSection(g)}
       <div class="section-title">Registration</div>
       ${g.status === 'open'
         ? `<button class="btn-warn" onclick="admin('lockGame','${g.id}','Squad locked')">Lock squad (stop registration)</button>`
@@ -2377,7 +2405,9 @@ function adminScreen() {
       <p class="hint">The essentials up top; the bits you rarely touch are tucked into the sections below.</p>
       <label class="field">Club name</label><input id="cName" value="${esc(state.config.clubName)}" />
       <label class="field">Default venue</label><input id="cVenue" value="${esc(state.config.venue && state.config.venue !== 'Pitch 10' ? state.config.venue : 'Pitch 10 - Nou Camp')}" />
-      <label class="field">Pitch cost (£ total, split across the squad)</label><input id="cPitchCost" type="number" min="0" step="0.01" value="${state.config.pitchCost ?? 113}" />
+      <label class="field">Pitch cost — 7-a-side (£ total, split across the squad)</label><input id="cPitchCost" type="number" min="0" step="0.01" value="${state.config.pitchCost ?? 113}" />
+      <label class="field">Pitch cost — 5-a-side (£ total, used when the squad is 10 or fewer)</label><input id="cPitchCost5" type="number" min="0" step="0.01" value="${state.config.pitchCost5 ?? 70}" />
+      <p class="small">These are the defaults. A different pitch one week? Set that game's price in Organiser → This week.</p>
       <label class="field">Default squad size</label><input id="cCap" type="number" value="${state.config.capacity}" />
       <label class="field">Minimum players for 7-a-side at the squad deadline (fewer → 5-a-side, top 10 play)</label><input id="cFiveBelow" type="number" min="2" step="1" value="${state.config.fiveASideBelow ?? 13}" />
       <label class="field">8-a-side bias (7 is the default; the 8-camp's loyalty must beat the 7-camp's by this multiple to switch)</label><input id="cEightBias" type="number" min="1" step="0.05" value="${state.config.eightASideBias ?? 1.25}" />
@@ -3778,6 +3808,7 @@ window.saveConfig = async () => {
     announceGraceMinutes: Number(document.getElementById('cGrace').value),
     lineupHoursBefore: Number(document.getElementById('cLineupH').value),
     pitchCost: Number(document.getElementById('cPitchCost').value),
+    pitchCost5: Number(document.getElementById('cPitchCost5').value),
     promptHours: Number(document.getElementById('cPromptH').value),
     lateLoyaltyFactor: Number(document.getElementById('cLateFactor').value),
     capacity: Number(document.getElementById('cCap').value),

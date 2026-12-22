@@ -178,9 +178,13 @@ instantly.
 **The line-up is a special case.** Publishing the teams in **Team builder**
 stages the line-up announcement (the card sits right above the builder and
 updates every time you re-publish). It shows both sides with their bib icons,
-the **reserves** in order, and the **per-player cost** — the total pitch cost
-(set in Settings, default £113) split by the squad size (÷14 for 7-a-side, ÷16
-for 8-a-side). It **auto-sends 2 hours before kick-off** (also configurable)
+the **reserves** in order, and the **per-player cost** — the week's pitch
+price split across the team sheet. The price follows the format: the usual
+pitch (Settings, default £113) for 7- or 8-a-side, the 5-a-side pitch
+(Settings, default £70) when the squad is 10 or fewer. On a different pitch one
+week? Set that game's price under **Organiser → This week → Pitch price**; it
+updates a line-up message that's already waiting, and *Use default* puts it
+back. It **auto-sends 2 hours before kick-off** (also configurable)
 unless you send or hold it, and the message says it's the line-up "as it stands
 right now" and to check the app for late changes.
 

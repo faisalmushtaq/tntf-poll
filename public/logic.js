@@ -18,7 +18,8 @@ export const DEFAULT_CONFIG = {
   timeZone: 'Europe/London', // club wall-clock time for schedules, labels and automated cut-offs
   announceGraceMinutes: 60, // review window before most announcement emails auto-send
   lineupHoursBefore: 2,     // the line-up email auto-sends this many hours before kickoff
-  pitchCost: 113,           // total £ to hire the pitch; split across the squad for per-player cost
+  pitchCost: 113,           // total £ to hire the (7-a-side) pitch; split across the squad for per-player cost
+  pitchCost5: 70,           // total £ for a 5-a-side pitch (used when the squad is 10 or fewer)
   promptHours: 24,         // sign up within this long of the poll opening → full loyalty counts…
   lateLoyaltyFactor: 0.5,  // …sign up after that and your loyalty counts this fraction for a spot
   fiveASideBelow: 13,      // past the squad deadline with fewer than this many in → 5-a-side (top 10); otherwise 7-a-side
@@ -1024,7 +1025,7 @@ export function buildAnnouncement(kind, { game = {}, recipients = [], config = {
     teams: teams || null,
     reserves: reserves || [],
     capacity,
-    pitchCost: Number(c.pitchCost) || 0,
+    pitchCost: gamePitchCost(game, c),
     recipients: recipients.map(r => ({ id: r.id, name: r.name, email: r.email || null })),
     excludedIds: [],
     graceMinutes: mins,
@@ -1050,6 +1051,17 @@ export function shortCallout({ game = {}, signups = [], players = {}, config = {
     game: { ...game, capacity }, recipients, config, sendNow: true,
     extra: { count, needed: Math.max(0, capacity - count), note: String(note || '').trim().slice(0, 280) }
   }, now);
+}
+
+// What this week's pitch costs. The organiser can set it for a game (a
+// different pitch, a one-off deal); otherwise it follows the format: a squad of
+// 10 or fewer plays 5-a-side on the cheaper pitch (config.pitchCost5, £70 by
+// default), anything bigger on the usual one (config.pitchCost).
+export function gamePitchCost(game = {}, config = {}) {
+  if (game && typeof game.pitchCost === 'number' && Number.isFinite(game.pitchCost) && game.pitchCost >= 0) return game.pitchCost;
+  const c = withDefaults(config);
+  const cap = Number(game && game.capacity) || Number(c.capacity) || 14;
+  return cap <= 10 ? (Number(c.pitchCost5) || 0) : (Number(c.pitchCost) || 0);
 }
 
 // Per-player pitch cost for an announcement (total ÷ squad size), or 0.

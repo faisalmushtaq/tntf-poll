@@ -152,7 +152,9 @@ function buildLineupAnnouncement(game, playersById, config, prev = null, reserve
   const lineupSize = playingIds.length || Number(game.capacity) || 0;
   const recipients = playingIds.map(id => playersById[id]).filter(Boolean);
   const ann = logic.buildAnnouncement('lineup', {
-    game: { id: game.id, dateLabel: game.dateLabel, kickoffAt: game.kickoffAt, venue: game.venue, capacity: lineupSize },
+    // Price from the game's own setting or its format (game.capacity), then
+    // split across the people actually on the sheet.
+    game: { id: game.id, dateLabel: game.dateLabel, kickoffAt: game.kickoffAt, venue: game.venue, capacity: lineupSize, pitchCost: logic.gamePitchCost(game, config) },
     recipients, config,
     teams: { bibs: bibIds.map(nameOf), nonbibs: nonbibIds.map(nameOf) },
     reserves
@@ -422,6 +424,14 @@ function createLocalDB() {
     async reopenGame(id) { db.games.find(g => g.id === id).status = 'open'; persist(); },
     async setCapacity(id, capacity) { const g = db.games.find(x => x.id === id); if (g) { g.capacity = Math.max(2, Number(capacity) || 0); g.capacityLocked = true; persist(); } },
     async setCapacityAuto(id) { const g = db.games.find(x => x.id === id); if (g) { g.capacityLocked = false; persist(); } },
+    // This week's pitch price; null goes back to the default for the format.
+    async setPitchCost(id, cost) {
+      const g = db.games.find(x => x.id === id); if (!g) throw new Error('No game');
+      if (cost == null) delete g.pitchCost; else g.pitchCost = Math.max(0, Number(cost));
+      // A line-up already waiting to go out carries the price: keep it in step.
+      if (db.announcement && db.announcement.status === 'pending' && db.announcement.kind === 'lineup' && db.announcement.gameId === id) db.announcement.pitchCost = logic.gamePitchCost(g, db.config);
+      persist();
+    },
     async rescheduleGame(id, { kickoffAt, dateLabel, venue }) {
       const g = db.games.find(x => x.id === id); if (!g) throw new Error('No game');
       if (kickoffAt) g.kickoffAt = kickoffAt;
@@ -918,6 +928,17 @@ async function createFirestoreDB() {
     async lockGame(id) { await updateDoc(gameRef(id), { status: 'locked' }); },
     async setCapacity(id, capacity) { await updateDoc(gameRef(id), { capacity: Math.max(2, Number(capacity) || 0), capacityLocked: true }); },
     async setCapacityAuto(id) { await updateDoc(gameRef(id), { capacityLocked: false }); },
+    // This week's pitch price; null goes back to the default for the format.
+    async setPitchCost(id, cost) {
+      await updateDoc(gameRef(id), { pitchCost: cost == null ? deleteField() : Math.max(0, Number(cost)) });
+      // A line-up already waiting to go out carries the price: keep it in step.
+      const a = cache.announcement;
+      if (a && a.status === 'pending' && a.kind === 'lineup' && a.gameId === id) {
+        const g = { ...(cache.game || {}), id };
+        if (cost == null) delete g.pitchCost; else g.pitchCost = Math.max(0, Number(cost));
+        await updateDoc(announceRef, { pitchCost: logic.gamePitchCost(g, cfg()) });
+      }
+    },
     async rescheduleGame(id, { kickoffAt, dateLabel, venue }) {
       const patch = {};
       if (kickoffAt) patch.kickoffAt = kickoffAt;
