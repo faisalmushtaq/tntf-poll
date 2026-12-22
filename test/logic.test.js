@@ -1337,4 +1337,18 @@ console.log('\nTNTF Wrapped');
   ok('no Wrapped if they didn\'t play that year', logic.wrappedStats('f', games, players, 2025) === null);
 }
 
+console.log('\nPitch price');
+{
+  ok('7-a-side uses the usual price', logic.gamePitchCost({ capacity: 14 }, {}) === 113);
+  ok('8-a-side too', logic.gamePitchCost({ capacity: 16 }, { pitchCost: 120 }) === 120);
+  ok('5-a-side defaults to £70', logic.gamePitchCost({ capacity: 10 }, {}) === 70);
+  ok('5-a-side price comes from settings', logic.gamePitchCost({ capacity: 10 }, { pitchCost5: 65 }) === 65);
+  ok('a price set for the game wins', logic.gamePitchCost({ capacity: 14, pitchCost: 90 }, {}) === 90 && logic.gamePitchCost({ capacity: 10, pitchCost: 0 }, {}) === 0);
+  ok('a non-number set price is ignored', logic.gamePitchCost({ capacity: 10, pitchCost: '' }, {}) === 70);
+  const ann = logic.buildAnnouncement('lineup', { game: { id: 'g', capacity: 10, kickoffAt: '2026-12-29T20:00:00Z' }, teams: { bibs: ['a', 'b', 'c', 'd', 'e'], nonbibs: ['f', 'g', 'h', 'i', 'j'] }, config: {} });
+  ok('line-up message: £70 split 10 ways = £7 each', ann.pitchCost === 70 && logic.perPlayerCost(ann) === 7);
+  const own = logic.buildAnnouncement('lineup', { game: { id: 'g', capacity: 14, pitchCost: 84 }, teams: { bibs: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], nonbibs: ['h', 'i', 'j', 'k', 'l', 'm', 'n'] }, config: {} });
+  ok('…and a set price is what\'s split', own.pitchCost === 84 && logic.perPlayerCost(own) === 6);
+}
+
 console.log(`\n${pass} checks passed ✅`);
