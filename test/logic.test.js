@@ -1383,4 +1383,29 @@ console.log('\nImporting names when two people share one');
   ok('unique first names still match ("Hamad", "Suki Singh" → Suki)', has('h') && has('s'));
 }
 
+console.log('\nAdd to calendar');
+{
+  const ics = logic.gameCalendar({ id: 'g1', kickoffAt: '2026-12-29T20:00:00.000Z', venue: 'Pitch 10, Nou Camp', dateLabel: 'Tue 29 Dec' }, { clubName: 'TNTF' }, 'https://x.test/', new Date('2026-12-23T10:00:00Z'));
+  ok('one event, CRLF lines', ics.startsWith('BEGIN:VCALENDAR\r\n') && ics.split('BEGIN:VEVENT').length === 2 && ics.endsWith('END:VCALENDAR\r\n'));
+  ok('kick-off and an hour later, in UTC', ics.includes('DTSTART:20261229T200000Z') && ics.includes('DTEND:20261229T210000Z'));
+  ok('same UID every time (so a moved game updates the entry)', ics.includes('UID:g1@tntf'));
+  ok('venue escaped, reminder 2h before', ics.includes('LOCATION:Pitch 10\\, Nou Camp') && ics.includes('TRIGGER:-PT2H'));
+  ok('no kick-off → nothing', logic.gameCalendar({ id: 'g' }, {}) === '' && logic.gameCalendar(null) === '');
+}
+
+console.log('\nPayment reminders');
+{
+  const k = '2026-12-22T20:00:00.000Z', g = { id: 'g1', kickoffAt: k, status: 'completed' };
+  ok('not straight after the game', !logic.payReminderDue(g, new Date('2026-12-23T08:00:00Z')));
+  ok('due the next day (kick-off + 16h)', logic.payReminderDue(g, new Date('2026-12-23T12:00:00Z')));
+  ok('once per game', !logic.payReminderDue(g, new Date('2026-12-23T12:00:00Z'), 'g1'));
+  ok('not after a week, nor for a called-off game', !logic.payReminderDue(g, new Date('2026-12-30T21:00:00Z')) && !logic.payReminderDue({ ...g, status: 'cancelled' }, new Date('2026-12-23T12:00:00Z')));
+  const players = { a: { id: 'a', name: 'A' }, b: { id: 'b', name: 'B' }, c: { id: 'c', name: 'C' } };
+  const t = logic.payReminderTargets({ teams: { bibs: ['a', 'b'], nonbibs: ['c', 'guest1'] } }, [{ playerId: 'a', status: 'in', paid: true }, { playerId: 'b', status: 'in' }], players, {});
+  ok('the team sheet minus the paid and guests', t.join() === 'b,c');
+  const m = logic.payReminderMessage({ dateLabel: 'Tue 22 Dec', capacity: 14 }, { pitchCost: 70 }, 14);
+  ok('message gives the share (£70 ÷ 14 = £5.00)', /£5\.00/.test(m.body) && /Tue 22 Dec/.test(m.title));
+  ok('reminders have their own notification setting', logic.NOTIFY_KINDS.some(x => x.key === 'pay-reminder'));
+}
+
 console.log(`\n${pass} checks passed ✅`);

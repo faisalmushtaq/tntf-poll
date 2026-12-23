@@ -1,82 +1,170 @@
 rules_version = '2';
 // Firestore security rules for TNTF.
-// Paste these into: Firebase console → Firestore Database → Rules → Publish.
 //
-// Trust model: this is a private link shared in one WhatsApp group, so anyone
-// with the link can read and register. Writes are shape-checked so a stray
-// client can't scribble junk, but the organiser PIN is a *soft* gate in the UI,
-// not a hard security boundary. If you want proper admin protection, enable
-// Firebase Authentication and lock the admin-only paths to your uid (see the
-// commented block at the bottom).
+// These are published by the "Set up security" GitHub Action (Actions tab →
+// Set up security → Run workflow), which also creates the organiser list and
+// moves private details out of public view — so you don't paste them by hand.
+// To publish a later change to this file, run "Publish Firestore rules".
+//
+// Who can do what:
+//   • Anyone with the link can read the public side: fixtures, sign-ups,
+//     results, names and loyalty.
+//   • Organisers (and the Statto, for match stats) are whoever is listed in
+//     meta/admins — a doc only the Admin SDK can write. They must be signed in
+//     with that Google account (email verified). There are no PINs.
+//   • A signed-in player can only act for themselves: their own sign-up, their
+//     own payment and receipt, their own goals/assists and rating, their own
+//     profile, and a late-withdrawal penalty on themselves. Nobody can award
+//     themselves loyalty.
+//   • Emails, the organiser's ability ratings and phone notification tokens
+//     live in playerPrivate/{id}: only that player and the organisers can read
+//     them.
+//   • The notifier and backups use the Admin SDK, which bypasses these rules.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Config / settings, the current-game pointer, and the notifier's
-    // bookkeeping doc (meta/notify). The notifier uses the Admin SDK, which
-    // bypasses these rules, so meta/notify can stay closed to clients.
+    function signedIn() { return request.auth != null; }
+    function admins() { return get(/databases/$(database)/documents/meta/admins).data; }
+    function verifiedEmail() {
+      return signedIn() && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return verifiedEmail() && request.auth.token.email.lower() in admins().get('emails', []);
+    }
+    function isStatto() {
+      return isAdmin() || (verifiedEmail() && request.auth.token.email.lower() in admins().get('stattos', []));
+    }
+    // The roster record (players/{id}) linked to the signed-in account.
+    function ownsPlayer(pid) {
+      return signedIn() && get(/databases/$(database)/documents/players/$(pid)).data.get('uid', null) == request.auth.uid;
+    }
+    // …as it will be once this write lands (for batches that create both).
+    function ownsPlayerAfter(pid) {
+      return signedIn() && getAfter(/databases/$(database)/documents/players/$(pid)).data.get('uid', null) == request.auth.uid;
+    }
+    // The signed-in account's roster id, from the uids/{uid} index.
+    function myPid() { return get(/databases/$(database)/documents/uids/$(request.auth.uid)).data.playerId; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function mapChanged(field) {
+      return request.resource.data.get(field, {}).diff(resource.data.get(field, {})).affectedKeys();
+    }
+
+    // ---- club settings and the organiser list --------------------------------
     match /meta/config {
       allow read: if true;
-      allow write: if true;
+      allow write: if isAdmin();
+    }
+    match /meta/admins {
+      allow read: if isStatto();
+      allow write: if false; // set by the "Set up security" Action
+    }
+    // Organiser-only settings (the email the squad-locked alert goes to).
+    match /meta/private {
+      allow read, write: if isAdmin();
     }
     match /meta/notify {
-      allow read, write: if false; // Admin SDK only
+      allow read, write: if false; // notifier only
     }
-    // The staged "poll's open" announcement. The app reads it and the organiser
-    // edits it (trim recipients, send now, hold); the notifier sends it.
+    // Staged announcements carry recipients' emails: organisers only.
     match /meta/announcement {
-      allow read: if true;
-      allow write: if true;
+      allow read, write: if isAdmin();
     }
 
-    // Roster. Loyalty lives here; open so the app can award/deduct points.
-    match /players/{playerId} {
+    // ---- roster ----------------------------------------------------------------
+    match /players/{pid} {
       allow read: if true;
-      allow write: if true;
+      // A brand-new account creates its own empty record (no loyalty, no email).
+      allow create: if isAdmin() || (
+        signedIn()
+        && request.resource.data.get('uid', null) == request.auth.uid
+        && request.resource.data.keys().hasOnly(['id', 'name', 'uid', 'photoURL', 'account', 'loyalty', 'gamesPlayed', 'dropouts', 'createdAt', 'email'])
+        && request.resource.data.get('email', null) == null
+        && request.resource.data.loyalty == 0 && request.resource.data.gamesPlayed == 0 && request.resource.data.dropouts == 0
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60);
+      allow update: if isAdmin() || (
+        signedIn() && resource.data.get('uid', null) == request.auth.uid
+        && changed().hasOnly(['name', 'photoData', 'photoHidden', 'photoURL', 'profileUpdatedAt', 'formatPref', 'wrappedSeen', 'loyalty', 'dropouts'])
+        && (!('name' in changed()) || (request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60))
+        && (!('photoData' in changed()) || request.resource.data.photoData == null || (request.resource.data.photoData is string && request.resource.data.photoData.size() < 400000))
+        // Loyalty only ever goes down (a late-withdrawal penalty), and only
+        // together with one more dropout.
+        && (!('loyalty' in changed() || 'dropouts' in changed()) || (
+          request.resource.data.loyalty < resource.data.loyalty
+          && request.resource.data.dropouts == resource.data.get('dropouts', 0) + 1)));
+      allow delete: if isAdmin();
+    }
+    match /playerPrivate/{pid} {
+      allow read: if isAdmin() || ownsPlayer(pid);
+      // A player can save their own push tokens, and their own (signed-in)
+      // email; ratings are organiser-only.
+      allow create: if isAdmin() || (ownsPlayerAfter(pid)
+        && request.resource.data.keys().hasOnly(['email', 'pushTokens'])
+        && request.resource.data.get('email', request.auth.token.email) == request.auth.token.email);
+      allow update: if isAdmin() || (ownsPlayer(pid)
+        && changed().hasOnly(['email', 'pushTokens'])
+        && request.resource.data.get('email', request.auth.token.email) in [null, request.auth.token.email]);
+      allow delete: if isAdmin();
+    }
+    // uid → roster id, so the rules can tell which player a signed-in account is.
+    match /uids/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if isAdmin() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['playerId'])
+        && ownsPlayerAfter(request.resource.data.playerId));
+      allow delete: if isAdmin();
     }
 
-    // Games and their sign-ups.
+    // ---- games -------------------------------------------------------------------
     match /games/{gameId} {
       allow read: if true;
-      allow write: if true;
-      match /signups/{playerId} {
-        allow read: if true;
-        allow write: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || stattoUpdate() || playerUpdate();
+
+      // Match stats, goals, ratings, man of the match, highlights and the score.
+      function stattoUpdate() {
+        return isStatto() && changed().hasOnly(['stats', 'goals', 'stattoRatings', 'motm', 'ownGoals', 'highlights', 'scores', 'scoresAuto']);
+      }
+      // A player logging their own goals/assists or rating for a game they were
+      // in. Their goals can move the score only while it follows the players'
+      // goals (not once the organiser has set it by hand).
+      function playerUpdate() {
+        let pid = myPid();
+        let teams = resource.data.get('teams', {});
+        return signedIn()
+          && changed().hasOnly(['selfStats', 'selfRatings', 'scores', 'scoresAuto'])
+          && (pid in teams.get('bibs', []) || pid in teams.get('nonbibs', []))
+          && mapChanged('selfStats').hasOnly([pid])
+          && mapChanged('selfRatings').hasOnly([pid])
+          && (!('scores' in changed() || 'scoresAuto' in changed())
+              || !(resource.data.get('scores', null) != null && resource.data.get('scoresAuto', false) == false));
       }
 
-      // Proof of payment: a screenshot of someone's bank transfer, so it's
-      // locked down harder than everything else here. Unlike the rest of this
-      // file, these rules need Firebase Auth (which the app already uses for
-      // sign-in):
-      //  • Reading needs a signed-in account — the organiser checking proofs,
-      //    or the player looking at their own. The anonymous public can't
-      //    fetch them with the web API key.
-      //  • Only the player themselves can upload, replace or remove their
-      //    proof: the signed-in account must be the one linked to that roster
-      //    record (players/{playerId}.uid).
-      //  • The image must be a string under ~1 MB and the doc must carry only
-      //    the fields the app writes.
-      match /proofs/{playerId} {
-        function isOwner() {
-          return request.auth != null
-            && get(/databases/$(database)/documents/players/$(playerId)).data.uid == request.auth.uid;
+      // Sign-ups: your own only. Once you're in, you can only stay in or
+      // withdraw (with the penalty) — not slip out as "can't make it".
+      match /signups/{pid} {
+        allow read: if true;
+        allow create: if isAdmin() || (ownsPlayer(pid) && signupShape());
+        allow update: if isAdmin() || (ownsPlayer(pid) && signupShape()
+          && (resource.data.get('status', null) != 'in' || request.resource.data.get('status', null) in ['in', 'withdrawn']));
+        allow delete: if isAdmin() || (ownsPlayer(pid) && resource.data.get('status', null) == 'out');
+        function signupShape() {
+          return request.resource.data.keys().hasOnly(['status', 'joinedAt', 'outAt', 'withdrawnAt', 'penaltyApplied', 'paid', 'paidAt', 'proofAt'])
+            && request.resource.data.get('status', 'in') in ['in', 'out', 'withdrawn'];
         }
-        allow read: if request.auth != null;
-        allow create, update: if isOwner()
+      }
+
+      // Proof of payment (a bank screenshot): the player and the organisers can
+      // see it; only the player can upload, replace or remove it.
+      match /proofs/{pid} {
+        allow read: if isAdmin() || ownsPlayer(pid);
+        allow create, update: if ownsPlayer(pid)
           && request.resource.data.keys().hasOnly(['image', 'type', 'width', 'height', 'uid', 'uploadedAt'])
           && request.resource.data.image is string
           && request.resource.data.image.size() < 1000000
           && request.resource.data.uid == request.auth.uid;
-        allow delete: if isOwner();
+        allow delete: if ownsPlayer(pid) || isAdmin();
       }
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// OPTIONAL: proper admin lock-down with Firebase Auth.
-// 1. Enable Authentication → Sign-in method → Google (or Email/Password).
-// 2. Sign in once, find your uid in Authentication → Users.
-// 3. Replace the admin-only writes above with checks like:
-//      allow write: if request.auth != null && request.auth.uid == 'YOUR_UID';
-//    and keep player sign-up writes open (or also require auth).
-// ---------------------------------------------------------------------------

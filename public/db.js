@@ -198,6 +198,11 @@ function createLocalDB() {
   return {
     mode: 'local',
     subscribe(cb) { listeners.add(cb); emit(); return () => listeners.delete(cb); },
+    secured: false,
+    async loadRoles() { return { secured: false, admin: false, statto: false }; },
+    refreshAccess() {},
+    async ensureUidLink() {},
+    async setWrappedSeen(id, year) { const p = db.players[id]; if (p) { p.wrappedSeen = { ...(p.wrappedSeen || {}), [year]: true }; persist(); } },
 
     async upsertPlayer(name) {
       const clean = String(name || '').trim();
@@ -614,6 +619,14 @@ async function createFirestoreDB() {
   const gameRef = id => doc(dbf, 'games', id);
   const signupsCol = id => collection(dbf, 'games', id, 'signups');
   const proofRef = (gameId, playerId) => doc(dbf, 'games', gameId, 'proofs', playerId);
+  // Locked-down layout (after the "Set up security" Action): emails, ratings
+  // and push tokens live in playerPrivate/{id}; uids/{uid} says which player a
+  // signed-in account is; meta/admins lists the organisers and the Statto.
+  const privateRef = id => doc(dbf, 'playerPrivate', id);
+  const privateCol = collection(dbf, 'playerPrivate');
+  const uidRef = uid => doc(dbf, 'uids', uid);
+  const adminsRef = doc(dbf, 'meta', 'admins');
+  const adminPrivateRef = doc(dbf, 'meta', 'private'); // organiser-only settings
 
   // First-run seed: create config + roster if they don't exist yet.
   const cfgSnap = await getDoc(cfgRef);
@@ -631,9 +644,18 @@ async function createFirestoreDB() {
 
   // Live cache assembled from snapshots (config, players, current game+signups,
   // the pending announcement).
-  const cache = { config: {}, players: {}, game: null, signups: [], announcement: null };
+  const cache = { config: {}, players: {}, private: {}, adminPrivate: {}, game: null, signups: [], announcement: null };
   const listeners = new Set();
-  const emit = () => { const p = assemble(cache.config, cache.players, cache.game, cache.signups, cache.announcement); listeners.forEach(l => l(p)); };
+  // Private details (emails, ratings, push tokens) are merged onto the roster
+  // for whoever may see them: the organiser (everyone's) or a player (their own).
+  const withPrivate = () => {
+    if (!Object.keys(cache.private).length) return cache.players;
+    const m = {};
+    for (const [id, p] of Object.entries(cache.players)) m[id] = cache.private[id] ? { ...p, ...cache.private[id] } : p;
+    return m;
+  };
+  const emit = () => { const p = assemble({ ...cache.config, ...cache.adminPrivate }, withPrivate(), cache.game, cache.signups, cache.announcement); listeners.forEach(l => l(p)); };
+  const secured = () => !!cache.config.secured;
 
   let unsubGame = null, unsubSignups = null;
   function watchGame(id) {
@@ -662,7 +684,15 @@ async function createFirestoreDB() {
     const m = {}; qs.docs.forEach(d => { m[d.id] = { id: d.id, ...d.data() }; }); cache.players = m; emit();
     seenPlayers();
   });
-  onSnapshot(announceRef, s => { cache.announcement = s.exists() ? s.data() : null; emit(); });
+  // Announcements carry recipients' emails, so once secured only organisers can
+  // read them; for anyone else the listener is refused and there's simply none.
+  let unsubAnnounce = null, unsubPrivate = null, unsubAdminPrivate = null, accessKey = '';
+  function watchAnnouncement() {
+    if (unsubAnnounce) unsubAnnounce();
+    unsubAnnounce = onSnapshot(announceRef, s => { cache.announcement = s.exists() ? s.data() : null; emit(); },
+      () => { cache.announcement = null; emit(); });
+  }
+  watchAnnouncement();
   // Normally both fire in well under a second; the timeout just prevents a
   // blank app if a snapshot is unusually slow (e.g. a cold offline start).
   const timeout = new Promise(r => setTimeout(r, 12000));
@@ -673,6 +703,47 @@ async function createFirestoreDB() {
   return {
     mode: 'cloud',
     subscribe(cb) { listeners.add(cb); if (Object.keys(cache.config).length) emit(); return () => listeners.delete(cb); },
+    get secured() { return secured(); },
+
+    // Who's signed in, for the locked-down setup: an organiser, the Statto, or
+    // neither. Before security is set up there's no list (the PINs apply).
+    async loadRoles(user) {
+      if (!secured()) return { secured: false, admin: false, statto: false };
+      if (!user || !user.email) return { secured: true, admin: false, statto: false };
+      try {
+        const snap = await getDoc(adminsRef);
+        const a = snap.exists() ? snap.data() : {};
+        const email = String(user.email).toLowerCase();
+        const admin = (a.emails || []).includes(email);
+        return { secured: true, admin, statto: admin || (a.stattos || []).includes(email) };
+      } catch { return { secured: true, admin: false, statto: false }; } // not on the list
+    },
+    // Re-point the private-details and announcement listeners at what this
+    // account may read: everything for an organiser, their own row otherwise.
+    refreshAccess({ admin = false, playerId = null } = {}) {
+      const key = `${admin}|${playerId}`;
+      if (key === accessKey) return;
+      accessKey = key;
+      if (unsubPrivate) { unsubPrivate(); unsubPrivate = null; }
+      if (unsubAdminPrivate) { unsubAdminPrivate(); unsubAdminPrivate = null; }
+      cache.private = {}; cache.adminPrivate = {};
+      if (admin && secured()) unsubAdminPrivate = onSnapshot(adminPrivateRef, s => { cache.adminPrivate = s.exists() ? s.data() : {}; emit(); }, () => {});
+      if (admin) {
+        unsubPrivate = onSnapshot(privateCol, qs => { const m = {}; qs.docs.forEach(d => { m[d.id] = d.data(); }); cache.private = m; emit(); }, () => {});
+      } else if (playerId) {
+        unsubPrivate = onSnapshot(privateRef(playerId), s => { cache.private = s.exists() ? { [playerId]: s.data() } : {}; emit(); }, () => {});
+      }
+      watchAnnouncement();
+      emit();
+    },
+    // Make sure the uid → player link exists (older accounts predate it).
+    async ensureUidLink(uid, playerId) {
+      if (!secured() || !uid || !playerId) return;
+      try { const s = await getDoc(uidRef(uid)); if (!s.exists() || s.data().playerId !== playerId) await setDoc(uidRef(uid), { playerId }); } catch { /* not ours to fix */ }
+    },
+    // Wrapped has been seen this year — on the player record, so it's once per
+    // person rather than once per phone.
+    async setWrappedSeen(id, year) { await setDoc(doc(playersCol, id), { wrappedSeen: { [year]: true } }, { merge: true }); },
 
     async upsertPlayer(name) {
       const clean = String(name || '').trim(); if (!clean) throw new Error('Name required');
@@ -695,6 +766,18 @@ async function createFirestoreDB() {
       // Brand-new account. Key the doc on the uid so repeated/concurrent
       // sign-ins can never create duplicates (idempotent create).
       const id = uid ? 'u_' + String(uid).replace(/[^A-Za-z0-9_-]/g, '') : uuid();
+      if (secured() && uid) {
+        // Email goes in the private doc; the uid link lets the rules know it's them.
+        const batch = writeBatch(dbf);
+        batch.set(doc(playersCol, id), {
+          id, name: String(name || 'Player').trim().slice(0, 60) || 'Player', email: null, uid,
+          photoURL: photoURL || null, account: true, loyalty: 0, gamesPlayed: 0, dropouts: 0, createdAt: new Date().toISOString()
+        });
+        if (email) batch.set(privateRef(id), { email });
+        batch.set(uidRef(uid), { playerId: id });
+        await batch.commit();
+        return id;
+      }
       await setDoc(doc(playersCol, id), {
         id, name: String(name || 'Player').trim(), email: email || null, uid: uid || null,
         photoURL: photoURL || null, account: true,
@@ -736,10 +819,15 @@ async function createFirestoreDB() {
         const signup = await getDoc(doc(signupsCol(d.id), id));
         if (signup.exists()) batch.delete(doc(signupsCol(d.id), id));
       }
+      if (secured()) {
+        batch.delete(privateRef(id));
+        const uid = cache.players[id] && cache.players[id].uid;
+        if (uid) batch.delete(uidRef(uid));
+      }
       batch.delete(doc(playersCol, id));
       await batch.commit();
     },
-    async setPlayerAttrs(id, attrs) { await setDoc(doc(playersCol, id), { attrs }, { merge: true }); },
+    async setPlayerAttrs(id, attrs) { await setDoc(secured() ? privateRef(id) : doc(playersCol, id), { attrs }, { merge: true }); },
     // Standing 7-vs-8-a-side preference (7, 8, or null for no preference).
     async setFormatPref(id, pref) {
       const v = Number(pref);
@@ -786,9 +874,22 @@ async function createFirestoreDB() {
       const patch = {
         loyalty: increment(drop.loyalty || 0), gamesPlayed: increment(drop.gamesPlayed || 0), dropouts: increment(drop.dropouts || 0)
       };
-      if (!keep.email && drop.email) patch.email = drop.email;
       if (!keep.uid && drop.uid) patch.uid = drop.uid;
-      if (drop.pushTokens) patch.pushTokens = { ...(drop.pushTokens || {}), ...(keep.pushTokens || {}) };
+      if (secured()) {
+        // Private details follow the person; the uid link points at the keeper.
+        const kp = cache.private[keepId] || {}, dp = cache.private[dropId] || {};
+        const priv = {};
+        if (!kp.email && dp.email) priv.email = dp.email;
+        if (dp.pushTokens) priv.pushTokens = { ...(dp.pushTokens || {}), ...(kp.pushTokens || {}) };
+        if (!kp.attrs && dp.attrs) priv.attrs = dp.attrs;
+        if (Object.keys(priv).length) batch.set(privateRef(keepId), priv, { merge: true });
+        batch.delete(privateRef(dropId));
+        const uid = keep.uid || drop.uid;
+        if (uid) batch.set(uidRef(uid), { playerId: keepId });
+      } else {
+        if (!keep.email && drop.email) patch.email = drop.email;
+        if (drop.pushTokens) patch.pushTokens = { ...(drop.pushTokens || {}), ...(keep.pushTokens || {}) };
+      }
       batch.update(doc(playersCol, keepId), patch);
       batch.delete(doc(playersCol, dropId));
       await batch.commit();
@@ -1030,12 +1131,19 @@ async function createFirestoreDB() {
       return { bonus, delta, players: ids.length };
     },
     async setPlayerEmail(id, email, uid) {
+      if (secured()) {
+        const batch = writeBatch(dbf);
+        batch.set(privateRef(id), { email: email || null }, { merge: true });
+        if (uid) { batch.update(doc(playersCol, id), { uid }); batch.set(uidRef(uid), { playerId: id }); }
+        await batch.commit();
+        return;
+      }
       const patch = { email: email || null }; if (uid) patch.uid = uid;
       await updateDoc(doc(playersCol, id), patch);
     },
     async savePushToken(id, token) {
       // store under a sanitised field key so one player can have several devices
-      await setDoc(doc(playersCol, id), { pushTokens: { [token.slice(-24)]: token } }, { merge: true });
+      await setDoc(secured() ? privateRef(id) : doc(playersCol, id), { pushTokens: { [token.slice(-24)]: token } }, { merge: true });
     },
     async loadHistory() {
       // Single collection read — no per-game signups fan-out. Everything history
@@ -1053,6 +1161,12 @@ async function createFirestoreDB() {
     async updateConfig(patch) {
       const flat = { ...patch };
       if (patch.scoring) flat.scoring = { ...cfg().scoring, ...patch.scoring };
+      if (secured() && 'organiserEmail' in flat) {
+        // Kept out of the public settings once secured.
+        await setDoc(adminPrivateRef, { organiserEmail: flat.organiserEmail || null }, { merge: true });
+        delete flat.organiserEmail;
+      }
+      if (secured()) { delete flat.adminPin; delete flat.stattoPin; }
       await setDoc(cfgRef, flat, { merge: true });
     },
     async checkPin(pin) { return String(pin) === String(cfg().adminPin); },
@@ -1125,7 +1239,10 @@ async function createFirestoreDB() {
       for (const [pid, attrs] of Object.entries(byPlayer || {})) {
         const patch = {};
         for (const [k, v] of Object.entries(attrs)) patch[`attrs.${k}`] = v;
-        if (Object.keys(patch).length) { batch.update(doc(playersCol, pid), patch); players++; }
+        if (!Object.keys(patch).length) continue;
+        if (secured()) batch.set(privateRef(pid), { attrs: { ...((cache.private[pid] || {}).attrs || {}), ...attrs } }, { merge: true });
+        else batch.update(doc(playersCol, pid), patch);
+        players++;
       }
       await batch.commit(); return { players };
     }

@@ -18,6 +18,11 @@ const LS = {
 let db = null;
 let auth = null;
 let user = null;      // signed-in Firebase user (cloud mode) or null
+// Once the "Set up security" Action has run (config.secured), organiser and
+// Statto access come from being signed in with a listed Google account — no
+// PINs. Before that, the PINs still apply.
+let roles = { secured: false, admin: false, statto: false };
+let rolesKey = '';
 let lastRaw = null;   // latest snapshot from the data layer
 let state = null;     // derived view for rendering
 let history = null;   // completed games (loaded lazily for Stats)
@@ -86,6 +91,25 @@ function resolveMe() {
   return LS.id ? lastRaw.playersById[LS.id] || null : null;
 }
 
+// Work out (again) what this account may do whenever the account, the player
+// it's linked to, or the security switch changes; point the private-details
+// listeners at what it may read.
+async function refreshRoles() {
+  if (!db || !lastRaw) return;
+  const secured = !!(lastRaw.config && lastRaw.config.secured);
+  const meId = state && state.me ? state.me.id : null;
+  const key = `${user ? user.uid : ''}|${secured}|${meId}`;
+  if (key === rolesKey) return;
+  rolesKey = key;
+  roles = await db.loadRoles(user);
+  if (roles.secured) { adminUnlocked = roles.admin; stattoUnlocked = roles.statto; }
+  db.refreshAccess({ admin: roles.admin, playerId: meId });
+  if (user && meId) db.ensureUidLink(user.uid, meId);
+  render();
+}
+// The organiser area / background tidy-ups are organiser-only once secured.
+const isOrganiser = () => (roles.secured ? roles.admin : adminUnlocked);
+
 // After an OAuth sign-in, make sure this account has a roster record. Matches
 // an existing player by uid/email (backend-deduped); otherwise creates a fresh
 // account:true record the organiser can later merge into a historic profile.
@@ -110,6 +134,7 @@ async function ensureAccount(u) {
 let dedupeRan = false;
 async function maybeDedupe() {
   if (dedupeRan || !db || !user || !lastRaw) return;
+  if (lastRaw.config && lastRaw.config.secured && !roles.admin) return; // organisers tidy up
   const merges = logic.duplicateMerges(lastRaw.playersById);
   if (!merges.length) { dedupeRan = true; return; }
   dedupeRan = true;
@@ -126,6 +151,9 @@ async function maybeDedupe() {
 let autoOpenTriedFor = null;
 async function maybeAutoOpen() {
   if (!db || !lastRaw || !state) return;
+  // Once secured only an organiser's browser may open it (the notifier, which
+  // runs every few minutes, is the main opener anyway).
+  if (lastRaw.config && lastRaw.config.secured && !roles.admin) return;
   const plan = logic.autoOpenPlan(state.config, lastRaw.game, new Date(), state.config.autoOpenedKickoff || null);
   if (!plan) return;                              // not due (before open time / already open / already opened)
   if (autoOpenTriedFor === plan.kickoffAt) return; // don't re-attempt the same week this session
@@ -326,6 +354,16 @@ function renderTopbar() {
   </div>`;
 }
 
+// No connection: say so, so a sign-up that hasn't reached the server yet isn't
+// mistaken for one that has. Firebase keeps the change and sends it on
+// reconnect while the page stays open.
+function offlineBanner() {
+  return navigator.onLine === false
+    ? `<div class="offline-banner" role="status">You're offline — anything you change will save when you're back online. Keep this page open.</div>` : '';
+}
+window.addEventListener('offline', () => { if (state) render(); });
+window.addEventListener('online', () => { if (state) { render(); toast('Back online'); } });
+
 function demoBanner() {
   return db.mode === 'local'
     ? `<div class="demo-banner">Demo mode · single device. Add your Firebase config to share with the group — see README.</div>` : '';
@@ -368,7 +406,7 @@ function weekScreen() {
   let mine = '';
   if (!state.me) mine = `<div class="card">${identityPrompt()}</div>`;
   else if (g.me) mine = g.me.status === 'confirmed'
-    ? `<div class="mine-banner in">${ICON('icon-confirmed', 'inline-ico')} You're IN — squad place #${g.me.rank} of ${g.capacity}</div>`
+    ? `<div class="mine-banner in">${ICON('icon-confirmed', 'inline-ico')} You're IN — squad place #${g.me.rank} of ${g.capacity}</div>${kickedOff ? '' : calendarLink(g)}`
     : kickedOff
       ? `<div class="mine-banner wait">You were ${ordinal(g.me.rank - g.capacity)} reserve this week.</div>`
       : `<div class="mine-banner wait">⏳ You're ${ordinal(g.me.rank - g.capacity)} reserve. You'll move up if someone in the squad drops.</div>`;
@@ -590,6 +628,17 @@ window.snoozePushPrompt = () => { lsSet('tntf.pushPromptSnoozed', String(Date.no
 function squadCountText(g) {
   const n = g.confirmed.length, cap = g.capacity;
   return n >= cap ? `Squad full — all ${cap} spots taken` : `${n} confirmed so far, of ${cap} spots`;
+}
+
+// "Add to calendar": a one-event .ics with the kick-off, venue and a link back.
+// A data: link works everywhere — iPhones hand it straight to Calendar,
+// computers download it. Re-downloading after a reschedule updates the same
+// event (same UID).
+function calendarLink(g) {
+  const ics = logic.gameCalendar(g, state.config, location.href.split('#')[0]);
+  if (!ics) return '';
+  const href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+  return `<a class="cal-link" href="${href}" download="tntf-${esc((g.kickoffAt || '').slice(0, 10))}.ics">${ICON('icon-fixture-date', 'inline-ico')}Add to calendar</a>`;
 }
 
 // "Tue 18:42" — short enough to sit inside a sentence.
@@ -2291,7 +2340,20 @@ function announceCard(a) {
 }
 
 // ---- admin ----------------------------------------------------------------
+// Locked-down setup: organiser / Statto tools need a listed Google account.
+function roleGate(title, blurb, who) {
+  const signedIn = !!user;
+  return `<div class="card">
+      <h2>${ICON('icon-lock', 'head-ico')}${title}</h2>
+      <p class="hint">${blurb}</p>
+      ${signedIn
+        ? `<p class="hint">You're signed in as <b>${esc(user.email || 'this account')}</b>, which isn't set up as ${who}. If that's wrong, the organiser can add your email by running <i>Set up security</i> again on GitHub.</p>`
+        : `<p class="hint">Sign in with the Google account that's set up as ${who}.</p>
+           <button class="btn-primary" onclick="signIn('google')">Sign in with Google</button>`}
+    </div>`;
+}
 function adminScreen() {
+  if (roles.secured && !roles.admin) return roleGate('Organiser area', 'Open the weekly game, lock the squad, mark it played, and manage the roster.', 'an organiser');
   if (!adminUnlocked) {
     return `<div class="card">
       <h2>${ICON('icon-lock', 'head-ico')}Organiser area</h2>
@@ -2477,12 +2539,14 @@ function adminScreen() {
           <input id="cLon" type="number" step="any" value="${state.config.lon ?? ''}" placeholder="e.g. -2.2426" />
         </div>
         <p class="small">Find the pitch on Google Maps, right-click it → the numbers at the top are latitude, longitude. Leave blank to hide weather. Free, no API key (Open-Meteo).</p>
-        <label class="field">New admin PIN (leave blank to keep)</label><input id="cPin" type="password" inputmode="numeric" placeholder="••••" />
-        <label class="field">Statto PIN — for the stats-keeper (leave blank to keep)</label><input id="cStatto" type="password" inputmode="numeric" placeholder="••••" />
+        ${roles.secured
+          ? `<p class="small">Organiser and Statto access is by Google account — no PINs. To change who's who, run <i>Set up security</i> on GitHub (Actions tab).</p>`
+          : `<label class="field">New admin PIN (leave blank to keep)</label><input id="cPin" type="password" inputmode="numeric" placeholder="••••" />
+        <label class="field">Statto PIN — for the stats-keeper (leave blank to keep)</label><input id="cStatto" type="password" inputmode="numeric" placeholder="••••" />`}
       </details>
 
       <button class="btn-primary mt" onclick="saveConfig()">Save settings</button>
-      <button class="btn-ghost mt" onclick="adminLogout()">Log out of organiser</button>
+      ${roles.secured ? `<p class="small mt">Signed in as ${esc(user?.email || '')} (organiser).</p>` : `<button class="btn-ghost mt" onclick="adminLogout()">Log out of organiser</button>`}
     </div>`;
 
   const tabs = [['week', 'This week'], ['matches', 'Matches'], ['players', 'Players'], ['settings', 'Settings']];
@@ -2602,6 +2666,7 @@ function matchConditionsCard(g) {
 
 // ---- statto: stats-keeper (correct scores, log goalscorers) ----------------
 function stattoScreen() {
+  if (roles.secured && !roles.statto) return roleGate('Statto area', 'For the stats-keeper — correct scores and log who scored the goals.', 'the Statto');
   if (!stattoUnlocked) {
     return `<div class="card">
       <h2>${ICON('icon-chart', 'head-ico')}Statto area</h2>
@@ -2634,7 +2699,7 @@ function stattoScreen() {
       <div class="hist-list">${rows || '<div class="empty">No completed games yet.</div>'}</div>
     </div>
     ${importCard(games)}
-    <div class="card"><button class="btn-ghost" onclick="stattoLogout()">Lock Statto</button></div>`;
+    ${roles.secured ? '' : '<div class="card"><button class="btn-ghost" onclick="stattoLogout()">Lock Statto</button></div>'}`;
 }
 
 // Spreadsheet importer: paste a Google Sheet link (or the data itself), preview
@@ -2786,7 +2851,7 @@ function render() {
   if (!state) return;
   renderTopbar();
   const screen = SCREENS[tab] || weekScreen;
-  $app.innerHTML = demoBanner() + `<main>${screen()}</main>` + proofModal();
+  $app.innerHTML = offlineBanner() + demoBanner() + `<main>${screen()}</main>` + proofModal();
   maybeAutoWrapped();
 }
 
@@ -2808,7 +2873,7 @@ function myWrapped(year = logic.wrappedYear()) {
 function maybeAutoWrapped() {
   if (wrapped || !state?.me || !logic.wrappedSeason() || tab === 'admin' || tab === 'statto') return;
   const year = logic.wrappedYear();
-  if (lsGet(wrappedSeenKey(year))) return;
+  if (lsGet(wrappedSeenKey(year)) || state.me.wrappedSeen?.[year]) return;
   if (history === null) { ensureHistory(); return; } // re-renders when loaded
   if (myWrapped(year)) openWrapped(year);
 }
@@ -2882,6 +2947,7 @@ function openWrapped(year = logic.wrappedYear()) {
   const w = myWrapped(year);
   if (!w) return toast('No games for you that year yet', true);
   lsSet(wrappedSeenKey(year), '1'); // seen once it's opened, even if skipped
+  if (state.me && !state.me.wrappedSeen?.[year]) db.setWrappedSeen(state.me.id, year).catch(() => {}); // …on every device
   wrapped = { w, slides: wrappedSlides(w), i: 0, timer: null };
   renderWrapped();
 }
@@ -3722,20 +3788,23 @@ window.addPlayer = async () => {
   try { await db.upsertPlayer(name); toast('Player added'); } catch (e) { toast(e.message, true); }
 };
 window.saveRatings = async () => {
-  let saved = 0;
-  try {
-    for (const p of state.roster) {
-      const attrs = {}; let any = false;
-      for (const k of logic.ATTRS) {
-        const el = document.getElementById(`attr-${p.id}-${k}`);
-        const raw = el ? el.value.trim() : '';
-        if (raw !== '') { any = true; attrs[k] = Math.max(0, Math.min(20, Number(raw) || 0)); }
-        else attrs[k] = (p.attrs && Number.isFinite(p.attrs[k])) ? p.attrs[k] : 10;
-      }
-      if (any && JSON.stringify(attrs) !== JSON.stringify(p.attrs || {})) { await db.setPlayerAttrs(p.id, attrs); saved++; }
+  // Read every box first, then save them all in one go: saving re-renders the
+  // page, which used to wipe the numbers typed further down before they were read.
+  const full = a => Object.fromEntries(logic.ATTRS.map(k => [k, a && Number.isFinite(a[k]) ? a[k] : 10]));
+  const changes = {};
+  for (const p of state.roster) {
+    const before = full(p.attrs); const attrs = { ...before }; let any = false;
+    for (const k of logic.ATTRS) {
+      const el = document.getElementById(`attr-${p.id}-${k}`);
+      const raw = el ? el.value.trim() : '';
+      if (raw !== '') { any = true; attrs[k] = Math.max(0, Math.min(20, Number(raw) || 0)); }
     }
-    toast(saved ? `Saved ratings for ${saved} player${saved === 1 ? '' : 's'}` : 'No changes');
-  } catch (e) { toast(e.message, true); }
+    if (any && JSON.stringify(attrs) !== JSON.stringify(before)) changes[p.id] = attrs;
+  }
+  const n = Object.keys(changes).length;
+  if (!n) return toast('No changes');
+  try { await db.applyRatings(changes); toast(`Saved ratings for ${n} player${n === 1 ? '' : 's'}`); }
+  catch (e) { toast(e.message, true); }
 };
 // The fairest splits of whoever is in the teams; pressing again steps through
 // other, equally fair options so the same teams don't come up every week.
@@ -3837,9 +3906,9 @@ window.saveConfig = async () => {
       lateSignupBonusGames: Number(document.getElementById('cLate').value)
     }
   };
-  const pin = document.getElementById('cPin').value.trim();
+  const pin = document.getElementById('cPin')?.value.trim();
   if (pin) patch.adminPin = pin;
-  const spin = document.getElementById('cStatto').value.trim();
+  const spin = document.getElementById('cStatto')?.value.trim();
   if (spin) patch.stattoPin = spin;
   // Times are read as 24-hour HH:MM everywhere; refuse anything else rather
   // than save something the schedule would quietly misread.
@@ -4014,9 +4083,9 @@ window.addEventListener('tntf-push', e => {
     auth = await createAuth();
     if (auth.enabled) {
       await auth.complete().catch(err => console.error('sign-in redirect', err));
-      auth.onChange(u => { user = u; history = null; if (u) ensureAccount(u); buildView(); render(); ensureHistory(); });
+      auth.onChange(u => { user = u; history = null; if (u) ensureAccount(u); buildView(); render(); ensureHistory(); refreshRoles(); });
     }
-    db.subscribe(raw => { lastRaw = raw; buildView(); render(); maybeMigrateConfig(); maybeDedupe(); maybeAutoOpen(); });
+    db.subscribe(raw => { lastRaw = raw; buildView(); render(); maybeMigrateConfig(); refreshRoles(); maybeDedupe(); maybeAutoOpen(); });
     ensureHistory(); // load past results for form/analytics on Table & You
   } catch (e) {
     console.error(e);
