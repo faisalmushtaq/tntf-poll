@@ -1,0 +1,54 @@
+name: Nightly backup
+
+# Every night: the whole database (except payment receipts) as one file,
+# compressed and encrypted with the BACKUP_PASSPHRASE secret, kept as a
+# downloadable artifact on this run for 90 days. The repo is public, so the
+# file is encrypted — without the passphrase it's unreadable.
+#
+# Set up once: Settings → Secrets and variables → Actions → New repository
+# secret → Name BACKUP_PASSPHRASE, value: a long passphrase you keep safe
+# (e.g. in your password manager). To restore, see notify/restore.js.
+on:
+  schedule:
+    - cron: '17 3 * * *'   # 03:17 UTC daily
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the passphrase is set
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error::Add a BACKUP_PASSPHRASE secret (Settings → Secrets and variables → Actions) so backups can be encrypted."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install locked dependencies
+        working-directory: notify
+        run: npm ci --no-audit --no-fund
+      - name: Export
+        working-directory: notify
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node backup.js "$RUNNER_TEMP/tntf-backup.json"
+      - name: Compress and encrypt
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gzip -9 tntf-backup.json
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in tntf-backup.json.gz -out tntf-backup.json.gz.enc -pass env:BACKUP_PASSPHRASE
+          rm tntf-backup.json.gz
+          ls -l tntf-backup.json.gz.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tntf-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/tntf-backup.json.gz.enc
+          retention-days: 90
+          if-no-files-found: error

@@ -979,6 +979,7 @@ export const NOTIFY_KINDS = [
   { key: 'reschedule',   label: 'Game moved',                           who: 'Everyone' },
   { key: 'cancellation', label: 'No game this week',                    who: 'Everyone' },
   { key: 'short',        label: 'We\'re short — call-out',               who: 'Everyone not signed up' },
+  { key: 'pay-reminder', label: 'Payment reminder (day after)',          who: 'Players who haven\'t paid' },
   { key: 'squad-locked', label: 'Squad locked (to you)',                who: 'Organiser' }
 ];
 export function notifyChannelsFor(config, kind) {
@@ -1715,4 +1716,68 @@ export function shortNames(playersById = {}) {
     out[style] = label;
   }
   return out;
+}
+
+// --- add to calendar ------------------------------------------------------------
+// A one-event iCalendar file for a game. The UID is the game's, so downloading
+// it again after the game moves updates the same calendar entry.
+export const GAME_LENGTH_MINUTES = 60;
+export function gameCalendar(game = {}, config = {}, url = '', now = new Date()) {
+  const start = new Date(game && game.kickoffAt);
+  if (!game || !game.id || Number.isNaN(start.getTime())) return '';
+  const end = new Date(start.getTime() + GAME_LENGTH_MINUTES * 60000);
+  const stamp = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const text = v => String(v || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+  const club = withDefaults(config).clubName || 'TNTF';
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TNTF//Weekly game//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${text(game.id)}@tntf`,
+    `DTSTAMP:${stamp(now)}`,
+    `DTSTART:${stamp(start)}`,
+    `DTEND:${stamp(end)}`,
+    `SUMMARY:${text(club)}`,
+    ...(game.venue ? [`LOCATION:${text(game.venue)}`] : []),
+    `DESCRIPTION:${text(`${game.dateLabel || 'This week'}'s game.${url ? ` Check the app for the line-up and any changes: ${url}` : ''}`)}`,
+    ...(url ? [`URL:${url}`] : []),
+    'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', `DESCRIPTION:${text(club)} in 2 hours`, 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'
+  ];
+  return lines.join('\r\n') + '\r\n';
+}
+
+// --- payment reminders --------------------------------------------------------
+// The day after a game (kick-off + PAY_REMINDER_HOURS, so ~midday Wednesday for
+// a Tuesday 8pm game), anyone who played and hasn't paid gets one nudge.
+// Once per game, and not after a week.
+export const PAY_REMINDER_HOURS = 16;
+export function payReminderDue(game, now = new Date(), sentGameId = null) {
+  if (!game || !game.id || game.status === 'cancelled' || game.id === sentGameId) return false;
+  const k = new Date(game.kickoffAt).getTime();
+  if (!Number.isFinite(k)) return false;
+  const t = asTime(now);
+  return t >= k + PAY_REMINDER_HOURS * 3600000 && t < k + 7 * 86400000;
+}
+// Who played (the team sheet, or the confirmed squad if no teams were
+// published) and hasn't been marked paid. Guests aren't on the roster: skipped.
+export function payReminderTargets(game, signups = [], playersById = {}, config = {}) {
+  const by = Object.fromEntries((signups || []).map(s => [s.playerId, s]));
+  const sheet = game && game.teams ? [...new Set([...(game.teams.bibs || []), ...(game.teams.nonbibs || [])])] : [];
+  let ids = sheet;
+  if (!ids.length) {
+    const cap = effectiveCapacity(game, signups, playersById, config);
+    ids = rankSignups(signups, playersById, cap, { pollOpenAt: game && game.createdAt, config }).filter(r => r.status === 'confirmed').map(r => r.playerId);
+  }
+  return ids.filter(id => playersById[id] && !playersById[id].guest && !(by[id] && by[id].paid));
+}
+export function payReminderMessage(game = {}, config = {}, playing = 0) {
+  const label = game.dateLabel || 'last night';
+  const cost = gamePitchCost(game, config);
+  const each = playing > 0 && cost > 0 ? cost / playing : 0;
+  const share = each ? `Your share of the pitch is £${each.toFixed(2)}. ` : '';
+  return {
+    title: `💷 Pitch money — ${label}`,
+    heading: 'Quick reminder to pay',
+    body: `Thanks for playing ${label}. ${share}Pay and upload your receipt in the app — or tap "Paid another way" if you've sorted it already.`
+  };
 }

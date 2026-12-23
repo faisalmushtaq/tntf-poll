@@ -1,0 +1,45 @@
+name: Set up security
+
+# Run once (and again whenever the organiser or Statto changes):
+# Actions → Set up security → Run workflow.
+# It lists who the organisers and Statto are (by the Google account they sign
+# in with), publishes the security rules, moves emails / ratings / push tokens
+# out of public view, and removes the old PINs. Safe to run more than once.
+on:
+  workflow_dispatch:
+    inputs:
+      organisers:
+        description: 'Organiser Google email(s), comma-separated'
+        required: true
+      stattos:
+        description: 'Statto Google email(s), comma-separated (optional)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Dry run: show what would happen without changing anything'
+        type: boolean
+        default: false
+
+concurrency:
+  group: notify   # never at the same time as the notifier
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install locked dependencies
+        working-directory: notify
+        run: npm ci --no-audit --no-fund
+      - name: Set up security
+        working-directory: notify
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ORGANISERS: ${{ github.event.inputs.organisers }}
+          STATTOS: ${{ github.event.inputs.stattos }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+        run: node setup-security.js

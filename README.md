@@ -44,6 +44,12 @@ you exactly where you were.
   posting screenshots in the group chat. You can view or remove it afterwards,
   and it's deleted automatically after 30 days. "Paid another way" is still
   there for cash.
+  Anyone who played and still hasn't paid gets **one reminder** (email/push)
+  around midday the day after the game, with their share of the pitch; switch
+  it off in Settings → Notifications. Once you're in the squad there's an
+  **Add to calendar** link (re-download it if the game moves — it updates the
+  same entry). If your connection drops, a banner says so, so you know a change
+  hasn't reached the server yet.
   The organiser can look back too: **Organiser → Past weeks' payments** lists
   the last four weeks' games — tap one to see who paid, open their receipts,
   and mark late payers off.
@@ -103,7 +109,7 @@ you exactly where you were.
   with a badge in the History line-up. Ratings and MOTM awards feed the
   Performances page and your profile.
 - **Rules** — the system explained, with the penalty scale.
-- **Organiser** — PIN-protected, split into tabs to keep it tidy:
+- **Organiser** — for organisers signed in with their Google account (see *Security* below), split into tabs to keep it tidy:
   - **This week** — open/lock/complete the game, **set the squad size** (5/6/7/8-a-side
     presets or a custom number, changeable live), **reschedule** the day/time/venue
     mid-week or **skip the week** entirely, review announcements, and build the teams.
@@ -115,13 +121,13 @@ you exactly where you were.
   - **Players** — the roster (rename, nudge loyalty, remove), add players, self-rating
     attributes, link sign-ins, and merge duplicates.
   - **Settings** — the essentials up front; poll timing, scoring/loyalty and
-    weather/PINs tucked into collapsible sections.
-- **Statto** — a separate PIN-protected role for the stats-keeper: correct any
+    weather tucked into collapsible sections.
+- **Statto** — a separate role for the stats-keeper (by Google account, set in *Set up security*): correct any
   game's score, log **who scored** (goals + assists up front, the full stat set
   behind a **+ more** toggle), mark **own goals**, give each player a **rating**,
   name the **man of the match** (any number, either team), and add **highlight
   links**. Feeds the Performances page, each player's profile and the History
-  detail. Set the Statto PIN in Organiser → Settings.
+  detail.
   - **Import from a spreadsheet.** Keep your stats in a Google Sheet (any
     layout with a **Player** column plus stat columns — Goals, Assists, Saves,
     Rating, MOTM, Own goals…). Paste the **share link** (set to *anyone with the
@@ -216,10 +222,9 @@ You'll do this once. Times are rough. Everything's free.
 ### 1. Firebase project + database (~5 min)
 1. <https://console.firebase.google.com> → **Add project** (free Spark plan).
 2. **Build → Firestore Database → Create database** → *production mode* → a region near you.
-3. **Firestore → Rules** → paste [`firestore.rules`](./firestore.rules) → **Publish**.
-   Re-publish whenever this file changes — the rules live in the Firebase
-   console, not in this repo, so a merge alone doesn't apply them. (Proof-of-
-   payment uploads, for instance, are refused until the `proofs` rule is live.)
+3. The database rules ([`firestore.rules`](./firestore.rules)) are published
+   for you by the **Set up security** Action in step 6. After changing that
+   file later, run **Actions → Publish Firestore rules**.
 4. **Project settings** (gear) → **Your apps** → Web (`</>`) → register → copy the `firebaseConfig`.
 
 ### 2. Turn on sign-in (~1 min)
@@ -381,7 +386,17 @@ change, no redeploy. Other SMTP providers (Brevo, SendGrid, Amazon SES) work the
 same way.
 
 ### 6. First run
-- Open the app → **Organiser** → unlock with your organiser PIN → set/rotate it (and the Statto PIN) any time in **Settings**.
+- **Lock it down:** GitHub → **Actions → Set up security → Run workflow**, with
+  your Google email as organiser (and the Statto's, if you have one). It lists
+  who the organisers are, publishes the database rules, moves emails, ability
+  ratings and push tokens out of public view, and removes the old PINs. Run it
+  again any time to change who's an organiser. Tick *Dry run* first if you want
+  to see what it'll do.
+- Open the app, sign in with that Google account → **Organiser** opens.
+- **Backups:** add a `BACKUP_PASSPHRASE` repository secret (a long passphrase
+  you keep safe). Every night **Nightly backup** saves the whole database
+  (except receipts), compressed and encrypted, as a download on that run for 90
+  days. To restore, see the instructions at the top of `notify/restore.js`.
 - The roster is pre-seeded from the group; edit it in the Organiser tab.
 - After each game: **Organiser → Mark as played** (banks loyalty, saves the
   result to history). The next poll then opens itself at the configured
@@ -459,8 +474,8 @@ guide. (Files whose names start with `_` are docs, never treated as a game.)
     Proof-of-payment pictures are shrunk on the phone to a JPEG (under ~900 KB)
     and stored in Firestore at `games/{game}/proofs/{player}` — the free plan has
     no Cloud Storage bucket — apart from the sign-ups, so the live squad view
-    never downloads them. Only signed-in accounts can read them, and only the
-    player's own linked account can write theirs (see `firestore.rules`).
+    never downloads them. Only the player and the organisers can see them, and
+    only the player's own linked account can write theirs (see `firestore.rules`).
     Receipts are **deleted 30 days after upload** by the notifier
     (`PROOF_RETENTION_DAYS` in `logic.js`); the paid tick stays.
   - `auth.js` — email magic-link sign-in. `messaging.js` — FCM push tokens.
@@ -498,8 +513,22 @@ where they stand (one message each: "you're in" or "you're reserve #n").
 - **The 7-vs-8 vote:** each player registers a preference for 7 or 8 (or none) on This week. We sum the **loyalty points** behind each camp — not the headcount, so regulars' voices carry further. It only switches to 8 when the 8-camp's loyalty beats the 7-camp's by more than the **`eightASideBias`** multiple (default **1.25×**, editable in Settings). That biases us toward 7: a slim majority won't do it — it takes an overwhelming, loyalty-weighted consensus. *Worked example:* 16 in — nine prefer 7 (90 loyalty), seven prefer 8 (130). The 8-camp must clear 90 × 1.25 = 112.5; 130 beats it, so it flips to 8. With only 100 loyalty it would stay 7, even as the headcount majority.
 - Pure algorithm: `recommendedFormat()` in `logic.js` (shared by app + tests).
 
-## Security note
-This is a private link for one group chat, so Firestore lets anyone with the
-link read and register, and the organiser PIN is a *soft* gate. For a hard admin
-lock, enable Firebase Auth restrictions — see the commented recipe in
-[`firestore.rules`](./firestore.rules).
+## Security
+- **Who's an organiser** is a list of Google emails in `meta/admins`, written
+  only by the *Set up security* Action. The database rules check it on every
+  change, so the organiser tools can't be used by anyone else — there are no
+  PINs to leak. The same goes for the Statto (match stats only).
+- **Players** can only act for themselves: their own sign-up (and once in, only
+  stay in or withdraw with the penalty), their own payment and receipt, their
+  own goals/assists and rating, their own profile. Loyalty can only go *down*
+  from a player's own phone (a late-withdrawal penalty); everything else that
+  changes it is the organiser's.
+- **Private details** — emails, the organiser's ability ratings, push tokens,
+  the organiser's alert email and staged announcements (which list
+  recipients) — are readable only by the organisers (and a player's own, by
+  them). Fixtures, results, names and loyalty stay public to anyone with the
+  link.
+- **Backups** run nightly, encrypted (the repo is public).
+- The notifier, backups and setup use the Admin SDK with the
+  `FIREBASE_SERVICE_ACCOUNT` secret, which bypasses the rules — keep that
+  secret safe.

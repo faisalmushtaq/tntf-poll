@@ -143,9 +143,28 @@ async function send(player, ev, only = {}) {
       // prune dead tokens so they don't pile up
       const dead = {};
       res.responses.forEach((r, i) => { if (!r.success && /registration-token|not-registered/i.test(r.error?.code || '')) dead[tokens[i].slice(-24)] = admin.firestore.FieldValue.delete(); });
-      if (Object.keys(dead).length) await db.doc(`players/${player.id}`).set({ pushTokens: dead }, { merge: true });
+      if (Object.keys(dead).length) {
+        await db.doc(`players/${player.id}`).set({ pushTokens: dead }, { merge: true });
+        await db.doc(`playerPrivate/${player.id}`).set({ pushTokens: dead }, { merge: true });
+      }
     } catch (e) { console.error('  push failed', player.name, e.message); }
   }
+}
+
+// The roster with each player's private details (email, push tokens, ratings)
+// folded in. Once security is set up those live in playerPrivate/{id}; before
+// that, on the player doc. Push tokens from both are kept during the switch.
+async function loadRoster() {
+  const [pub, priv] = await Promise.all([db.collection('players').get(), db.collection('playerPrivate').get()]);
+  tally(pub); tally(priv);
+  const privById = {};
+  priv.forEach(d => { privById[d.id] = d.data(); });
+  const out = {};
+  pub.forEach(d => {
+    const p = { id: d.id, ...d.data() }, x = privById[d.id] || {};
+    out[d.id] = { ...p, ...x, email: x.email || p.email || null, pushTokens: { ...(p.pushTokens || {}), ...(x.pushTokens || {}) } };
+  });
+  return out;
 }
 
 async function main() {
@@ -166,9 +185,7 @@ async function main() {
   let playersCache = null;
   const getPlayers = async () => {
     if (!playersCache) {
-      const snap = tally(await db.collection('players').get());
-      playersCache = {};
-      snap.forEach(d => { playersCache[d.id] = { id: d.id, ...d.data() }; });
+      playersCache = await loadRoster();
     }
     return playersCache;
   };
@@ -189,7 +206,7 @@ async function main() {
   const gapMinutes = lastRunAt ? Math.round((runAt - lastRunAt) / 60000) : null;
   const runGaps = [...(Array.isArray(notify.runGaps) ? notify.runGaps : [])];
   if (gapMinutes > 0) runGaps.push(gapMinutes);
-  const runStats = { lastRunAt: runAt.toISOString(), runGaps: runGaps.slice(-RUN_GAP_SAMPLES), lastProofPurgeAt: notify.lastProofPurgeAt || null };
+  const runStats = { lastRunAt: runAt.toISOString(), runGaps: runGaps.slice(-RUN_GAP_SAMPLES), lastProofPurgeAt: notify.lastProofPurgeAt || null, payReminderGameId: notify.payReminderGameId || null };
   const nextRunMinutes = logic.nextRunEstimateMinutes(runStats.runGaps, CRON_INTERVAL_MINUTES);
   console.log(gapMinutes == null
     ? `First recorded run; assuming up to ${nextRunMinutes} min until the next one.`
@@ -232,6 +249,12 @@ async function main() {
   if (!lastPurge || runAt - lastPurge >= PROOF_PURGE_EVERY_HOURS * 3600000) {
     try { await purgeExpiredProofs(); runStats.lastProofPurgeAt = runAt.toISOString(); }
     catch (e) { console.error('Receipt clean-up failed (will retry next run):', e.message); }
+  }
+
+  // The day after a game: nudge anyone who played and hasn't paid (once).
+  if (game && logic.payReminderDue({ id: gameId, ...game }, runAt, runStats.payReminderGameId)) {
+    try { await sendPayReminders(config, { id: gameId, ...game }, getPlayers); runStats.payReminderGameId = gameId; }
+    catch (e) { console.error('Payment reminders failed (will retry next run):', e.message); }
   }
 
   // No open game → reset the marker so the next open triggers a fresh alert.
@@ -400,12 +423,30 @@ async function purgeExpiredProofs() {
   if (removed) console.log(`Deleted ${removed} payment receipt(s) older than ${logic.PROOF_RETENTION_DAYS} days.`);
 }
 
+// One nudge to each player who played and hasn't been marked paid.
+async function sendPayReminders(config, game, getPlayers) {
+  const ch = logic.notifyChannelsFor(config, 'pay-reminder');
+  if (!ch.email && !ch.push) { console.log('Payment reminders are switched off in Settings.'); return; }
+  const snap = tally(await db.collection(`games/${game.id}/signups`).get());
+  const signups = snap.docs.map(d => ({ playerId: d.id, ...d.data() }));
+  const players = await getPlayers();
+  const targets = logic.payReminderTargets(game, signups, players, config);
+  const sheet = game.teams ? new Set([...(game.teams.bibs || []), ...(game.teams.nonbibs || [])]).size : 0;
+  const msg = logic.payReminderMessage(game, config, sheet || Number(game.capacity) || 0);
+  console.log(`Payment reminders: ${targets.length} player(s) still to pay for ${game.dateLabel || game.id}.`);
+  for (const id of targets) await send(players[id], { kind: 'pay-reminder', ...msg });
+}
+
 // Email + push the finalised squad to the organiser.
 async function sendSquadAlert(config, game, confirmed, reserves, players) {
   const list = confirmed.map((r, i) => `${i + 1}. ${r.name}`).join('\n');
   const bench = reserves.length ? `\n\nReserves:\n${reserves.map((r, i) => `${i + 1}. ${r.name}`).join('\n')}` : '';
   const body = `The squad for ${game.dateLabel}${game.venue ? ` at ${game.venue}` : ''} is locked (${confirmed.length}/${game.capacity}):\n\n${list}${bench}`;
   const ev = { title: `✅ Squad locked — ${game.dateLabel}`, body };
+  // Once secured, the organiser's alert email lives in meta/private.
+  if (!config.organiserEmail) {
+    try { config = { ...config, organiserEmail: (tally(await db.doc('meta/private').get()).data() || {}).organiserEmail || '' }; } catch { /* none */ }
+  }
   const ch = logic.notifyChannelsFor(config, 'squad-locked');
 
   if (transport && config.organiserEmail && ch.email) {
@@ -447,8 +488,7 @@ async function selfTest(to) {
   try {
     const cfg = (await db.doc('meta/config').get()).data() || {};
     CLUB_NAME = cfg.clubName || CLUB_NAME;
-    const snap = await db.collection('players').get();
-    players = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    players = Object.values(await loadRoster());
     console.log(`   ✓ connected to project "${sa.project_id}" — ${cfg.clubName || 'club'}, ${players.length} players on the roster`);
   } catch (e) {
     fail(`Firebase key rejected (${e.message}). Generate a fresh key in Firebase → Project settings → Service accounts, and paste the whole file into the FIREBASE_SERVICE_ACCOUNT secret.`);
