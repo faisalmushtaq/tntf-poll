@@ -1781,3 +1781,22 @@ export function payReminderMessage(game = {}, config = {}, playing = 0) {
     body: `Thanks for playing ${label}. ${share}Pay and upload your receipt in the app — or tap "Paid another way" if you've sorted it already.`
   };
 }
+
+// --- 5-a-side vs 7/8-a-side ------------------------------------------------------
+// Five-a-side scores run far higher (a 23–18 isn't unusual), so stats can be
+// shown for one format at a time. A game is '5' if the bigger team had 5 or
+// fewer players, otherwise '7-8'. Uses the team sheet, or the squad size when
+// no teams were recorded; null if neither is known.
+export const GAME_FORMATS = [['all', 'All games'], ['7-8', '7 & 8-a-side'], ['5', '5-a-side']];
+export function gameFormat(g) {
+  if (!g) return null;
+  const side = g.teams && ((g.teams.bibs || []).length || (g.teams.nonbibs || []).length)
+    ? Math.max((g.teams.bibs || []).length, (g.teams.nonbibs || []).length)
+    : (Number(g.capacity) ? Math.ceil(Number(g.capacity) / 2) : 0);
+  if (!side) return null;
+  return side <= 5 ? '5' : '7-8';
+}
+export function gamesOfFormat(games = [], format = 'all') {
+  if (!format || format === 'all') return games || [];
+  return (games || []).filter(g => gameFormat(g) === format);
+}
