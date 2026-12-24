@@ -682,3 +682,9 @@ body.w-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .w-slide { animation: none; } }
 .cal-link { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 15px; color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
 .offline-banner { position: sticky; top: 0; z-index: 50; background: var(--amber-soft); color: var(--ink); border-bottom: 1px solid var(--line); padding: 8px 16px; font-size: 14px; text-align: center; }
+.role-list { margin-top: 4px; }
+.role-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line-2); }
+.role-row:last-child { border-bottom: none; }
+.role-name { flex: 1; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role-tick { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--body); flex: none; }
+.role-tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); }

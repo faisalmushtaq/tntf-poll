@@ -644,7 +644,7 @@ async function createFirestoreDB() {
 
   // Live cache assembled from snapshots (config, players, current game+signups,
   // the pending announcement).
-  const cache = { config: {}, players: {}, private: {}, adminPrivate: {}, game: null, signups: [], announcement: null };
+  const cache = { config: {}, players: {}, private: {}, adminPrivate: {}, admins: null, game: null, signups: [], announcement: null };
   const listeners = new Set();
   // Private details (emails, ratings, push tokens) are merged onto the roster
   // for whoever may see them: the organiser (everyone's) or a player (their own).
@@ -654,7 +654,11 @@ async function createFirestoreDB() {
     for (const [id, p] of Object.entries(cache.players)) m[id] = cache.private[id] ? { ...p, ...cache.private[id] } : p;
     return m;
   };
-  const emit = () => { const p = assemble({ ...cache.config, ...cache.adminPrivate }, withPrivate(), cache.game, cache.signups, cache.announcement); listeners.forEach(l => l(p)); };
+  const emit = () => {
+    const p = assemble({ ...cache.config, ...cache.adminPrivate }, withPrivate(), cache.game, cache.signups, cache.announcement);
+    p.admins = cache.admins; // the organiser/Statto list (organisers only)
+    listeners.forEach(l => l(p));
+  };
   const secured = () => !!cache.config.secured;
 
   let unsubGame = null, unsubSignups = null;
@@ -686,7 +690,7 @@ async function createFirestoreDB() {
   });
   // Announcements carry recipients' emails, so once secured only organisers can
   // read them; for anyone else the listener is refused and there's simply none.
-  let unsubAnnounce = null, unsubPrivate = null, unsubAdminPrivate = null, accessKey = '';
+  let unsubAnnounce = null, unsubPrivate = null, unsubAdminPrivate = null, unsubAdmins = null, accessKey = '';
   function watchAnnouncement() {
     if (unsubAnnounce) unsubAnnounce();
     unsubAnnounce = onSnapshot(announceRef, s => { cache.announcement = s.exists() ? s.data() : null; emit(); },
@@ -714,8 +718,9 @@ async function createFirestoreDB() {
         const snap = await getDoc(adminsRef);
         const a = snap.exists() ? snap.data() : {};
         const email = String(user.email).toLowerCase();
-        const admin = (a.emails || []).includes(email);
-        return { secured: true, admin, statto: admin || (a.stattos || []).includes(email) };
+        const admin = (a.uids || []).includes(user.uid) || (!!user.emailVerified && (a.emails || []).includes(email));
+        const statto = admin || (a.stattoUids || []).includes(user.uid) || (!!user.emailVerified && (a.stattos || []).includes(email));
+        return { secured: true, admin, statto };
       } catch { return { secured: true, admin: false, statto: false }; } // not on the list
     },
     // Re-point the private-details and announcement listeners at what this
@@ -726,8 +731,12 @@ async function createFirestoreDB() {
       accessKey = key;
       if (unsubPrivate) { unsubPrivate(); unsubPrivate = null; }
       if (unsubAdminPrivate) { unsubAdminPrivate(); unsubAdminPrivate = null; }
-      cache.private = {}; cache.adminPrivate = {};
-      if (admin && secured()) unsubAdminPrivate = onSnapshot(adminPrivateRef, s => { cache.adminPrivate = s.exists() ? s.data() : {}; emit(); }, () => {});
+      if (unsubAdmins) { unsubAdmins(); unsubAdmins = null; }
+      cache.private = {}; cache.adminPrivate = {}; cache.admins = null;
+      if (admin && secured()) {
+        unsubAdminPrivate = onSnapshot(adminPrivateRef, s => { cache.adminPrivate = s.exists() ? s.data() : {}; emit(); }, () => {});
+        unsubAdmins = onSnapshot(adminsRef, s => { cache.admins = s.exists() ? s.data() : {}; emit(); }, () => {});
+      }
       if (admin) {
         unsubPrivate = onSnapshot(privateCol, qs => { const m = {}; qs.docs.forEach(d => { m[d.id] = d.data(); }); cache.private = m; emit(); }, () => {});
       } else if (playerId) {
@@ -735,6 +744,22 @@ async function createFirestoreDB() {
       }
       watchAnnouncement();
       emit();
+    },
+    // Make a player an organiser or the Statto (or not). By account, so it
+    // follows them however they sign in; turning it off also clears an email
+    // entry from the setup Action. The rules stop you removing yourself.
+    async setRole(playerId, role, on) {
+      const p = withPrivate()[playerId];
+      if (!p || !p.uid) throw new Error('They need to sign in once first');
+      const [uidKey, emailKey] = role === 'admin' ? ['uids', 'emails'] : ['stattoUids', 'stattos'];
+      await runTransaction(dbf, async tx => {
+        const snap = await tx.get(adminsRef);
+        const a = snap.exists() ? snap.data() : {};
+        const uids = new Set(a[uidKey] || []), emails = new Set(a[emailKey] || []);
+        if (on) uids.add(p.uid);
+        else { uids.delete(p.uid); if (p.email) emails.delete(String(p.email).toLowerCase()); }
+        tx.update(adminsRef, { [uidKey]: [...uids], [emailKey]: [...emails], updatedAt: new Date().toISOString() });
+      });
     },
     // Make sure the uid → player link exists (older accounts predate it).
     async ensureUidLink(uid, playerId) {
