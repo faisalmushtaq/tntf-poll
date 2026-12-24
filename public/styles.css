@@ -688,3 +688,6 @@ body.w-open { overflow: hidden; }
 .role-name { flex: 1; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .role-tick { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--body); flex: none; }
 .role-tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
+.fmt-switch { margin: 6px 0 10px; }
+.fmt-switch .aside-btn { padding: 7px 12px; font-size: 14px; }
+.fmt-n { opacity: .6; font-size: 12px; margin-left: 2px; }

@@ -1408,4 +1408,15 @@ console.log('\nPayment reminders');
   ok('reminders have their own notification setting', logic.NOTIFY_KINDS.some(x => x.key === 'pay-reminder'));
 }
 
+console.log('\n5-a-side vs 7/8-a-side');
+{
+  const t = (b, n) => ({ teams: { bibs: Array(b).fill(0).map((_, i) => 'b' + i), nonbibs: Array(n).fill(0).map((_, i) => 'n' + i) } });
+  ok('5 v 5 is 5-a-side', logic.gameFormat(t(5, 5)) === '5');
+  ok('7 v 7, 8 v 8 and 6 v 7 are 7 & 8-a-side', logic.gameFormat(t(7, 7)) === '7-8' && logic.gameFormat(t(8, 8)) === '7-8' && logic.gameFormat(t(6, 7)) === '7-8');
+  ok('no teams: goes by squad size', logic.gameFormat({ capacity: 10 }) === '5' && logic.gameFormat({ capacity: 14 }) === '7-8');
+  ok('unknown → null', logic.gameFormat({}) === null && logic.gameFormat(null) === null);
+  const games = [t(5, 5), t(7, 7), { capacity: 16 }, {}];
+  ok('filter by format', logic.gamesOfFormat(games, '5').length === 1 && logic.gamesOfFormat(games, '7-8').length === 2 && logic.gamesOfFormat(games, 'all').length === 4);
+}
+
 console.log(`\n${pass} checks passed ✅`);

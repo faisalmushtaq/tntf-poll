@@ -1021,7 +1021,7 @@ function canonicalOrder(a, b) {
 
 function tableScreen() {
   const { key, dir } = tableSort;
-  const idx = getStatsIndex();
+  const idx = getFormatIndex(statsFormat);
   const entries = state.roster.map(p => ({ p, an: idx ? idx.players[p.id]?.analytics : null }));
   entries.sort((a, b) => {
     if (key === 'loyalty') { const c = canonicalOrder(a, b); return dir === 'desc' ? c : -c; }
@@ -1031,7 +1031,7 @@ function tableScreen() {
   });
   const rows = entries.map(({ p, an }, i) => {
     const me = p.id === state.me?.id;
-    const played = an && an.played ? an.played : p.gamesPlayed;
+    const played = an && an.played ? an.played : (statsFormat === 'all' ? p.gamesPlayed : 0);
     const tg = an && an.played ? an.gf : '—';
     const win = an && an.played ? an.winPct + '%' : '—';
     const form = an && an.played ? formGuide(an.form.slice(0, 6)) : '<span class="tdash">—</span>';
@@ -1050,6 +1050,8 @@ function tableScreen() {
   return `<div class="card">
     <h2>League table</h2>
     <p class="hint">Ranked by loyalty points — turn up each week to climb. <b>Tap a heading to sort; tap again to reverse.</b> Swipe sideways to see every column; tap <b>You</b> for your profile.</p>
+    ${history ? formatSwitch() : ''}
+    ${statsFormat !== 'all' ? `<p class="small" style="margin-top:4px">GP, TG, Win% and Form are for ${statsFormat === '5' ? '5-a-side' : '7 & 8-a-side'} games only; loyalty (Pts) is always all games.</p>` : ''}
     <div class="table-scroll">
       <table class="stats-table">
         <thead><tr>
@@ -1251,8 +1253,8 @@ window.pickChem = id => { chemPick = chemPick === id ? null : id; render(); };
 function performancesScreen() {
   if (history === null) { ensureHistory(); return `<div class="card"><h2>Performances</h2><p class="hint">Loading…</p></div>`; }
   const { key, dir } = perfSort;
-  const idx = getStatsIndex();
-  const entries = state.roster.map(p => ({ p, perf: idx.players[p.id].performance }))
+  const idx = getFormatIndex(statsFormat);
+  const entries = state.roster.map(p => ({ p, perf: idx.players[p.id]?.performance || {} }))
     .filter(e => e.perf.appearances > 0 || e.perf.games > 0 || e.perf.ratingGames > 0 || e.perf.motm > 0 || e.perf.og > 0);
   entries.sort((a, b) => {
     let cmp = key === 'name' ? a.p.name.localeCompare(b.p.name) : (a.perf[key] || 0) - (b.perf[key] || 0);
@@ -1273,6 +1275,7 @@ function performancesScreen() {
   return `<div class="card">
     <h2>Performances</h2>
     <p class="hint">Games played (GP) plus individual match stats — goals, assists and more. Realistically it's mostly goals each week; the rest when someone's counting. <b>Tap a heading to sort.</b> Swipe sideways for every column.</p>
+    ${formatSwitch()}
     ${entries.length ? `<div class="table-scroll">
       <table class="stats-table">
         <thead><tr>
@@ -3079,6 +3082,23 @@ function getStatsIndex() {
     statsIndexFor = history;
   }
   return statsIndex;
+}
+// The same, for one format only ('5' or '7-8') — Table and Performances.
+const formatIndexes = new Map(); let formatIndexesFor = null;
+function getFormatIndex(format) {
+  if (!format || format === 'all') return getStatsIndex();
+  if (!history || !state) return null;
+  if (formatIndexesFor !== history) { formatIndexes.clear(); formatIndexesFor = history; }
+  if (!formatIndexes.has(format)) formatIndexes.set(format, logic.buildStatsIndex(logic.gamesOfFormat(history, format), state.playersById));
+  return formatIndexes.get(format);
+}
+// Which format the Table and Performances show — remembered on this device.
+let statsFormat = (() => { try { const v = localStorage.getItem('tntf.statsFormat'); return logic.GAME_FORMATS.some(([k]) => k === v) ? v : 'all'; } catch { return 'all'; } })();
+window.setStatsFormat = f => { statsFormat = f; try { localStorage.setItem('tntf.statsFormat', f); } catch { /* fine */ } render(); };
+function formatSwitch() {
+  const counts = Object.fromEntries(logic.GAME_FORMATS.map(([k]) => [k, logic.gamesOfFormat((history || []).filter(g => g.status === 'completed'), k).length]));
+  return `<div class="aside-row fmt-switch" role="tablist" aria-label="Which games">${logic.GAME_FORMATS.map(([k, l]) =>
+    `<button type="button" role="tab" aria-selected="${statsFormat === k}" class="aside-btn${statsFormat === k ? ' on' : ''}" onclick="setStatsFormat('${k}')">${l} <span class="fmt-n">${counts[k]}</span></button>`).join('')}</div>`;
 }
 
 // ---- actions --------------------------------------------------------------
