@@ -1,15 +1,15 @@
 name: Set up security
 
-# Run once (and again whenever the organiser or Statto changes):
-# Actions → Set up security → Run workflow.
-# It lists who the organisers and Statto are (by the Google account they sign
-# in with), publishes the security rules, moves emails / ratings / push tokens
-# out of public view, and removes the old PINs. Safe to run more than once.
+# Run once: Actions → Set up security → Run workflow, with your own Google
+# email. It makes you the first organiser, publishes the security rules, moves
+# emails / ratings / push tokens out of public view, and removes the old PINs.
+# After that, add or remove organisers and the Statto on the site
+# (Organiser → Players → Organisers & Statto). Safe to run again.
 on:
   workflow_dispatch:
     inputs:
       organisers:
-        description: 'Organiser Google email(s), comma-separated'
+        description: 'Your Google email (the account you sign in to TNTF with); more, comma-separated, if you like'
         required: true
       stattos:
         description: 'Statto Google email(s), comma-separated (optional)'

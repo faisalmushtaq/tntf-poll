@@ -386,12 +386,15 @@ change, no redeploy. Other SMTP providers (Brevo, SendGrid, Amazon SES) work the
 same way.
 
 ### 6. First run
-- **Lock it down:** GitHub → **Actions → Set up security → Run workflow**, with
-  your Google email as organiser (and the Statto's, if you have one). It lists
-  who the organisers are, publishes the database rules, moves emails, ability
-  ratings and push tokens out of public view, and removes the old PINs. Run it
-  again any time to change who's an organiser. Tick *Dry run* first if you want
-  to see what it'll do.
+- **Lock it down (once):** GitHub → **Actions → Set up security → Run
+  workflow**, with your own Google email. It makes you the first organiser,
+  publishes the database rules, moves emails, ability ratings and push tokens
+  out of public view, and removes the old PINs. Tick *Dry run* first if you
+  want to see what it'll do.
+- **More organisers / the Statto:** on the site, **Organiser → Players →
+  Organisers & Statto** — tick anyone who's signed in. They use their usual
+  account; the tab just opens for them. You can't untick yourself, so there's
+  always an organiser.
 - Open the app, sign in with that Google account → **Organiser** opens.
 - **Backups:** add a `BACKUP_PASSPHRASE` repository secret (a long passphrase
   you keep safe). Every night **Nightly backup** saves the whole database
@@ -514,10 +517,11 @@ where they stand (one message each: "you're in" or "you're reserve #n").
 - Pure algorithm: `recommendedFormat()` in `logic.js` (shared by app + tests).
 
 ## Security
-- **Who's an organiser** is a list of Google emails in `meta/admins`, written
-  only by the *Set up security* Action. The database rules check it on every
-  change, so the organiser tools can't be used by anyone else — there are no
-  PINs to leak. The same goes for the Statto (match stats only).
+- **Who's an organiser** is a list in `meta/admins`: your Google email from
+  the *Set up security* Action, plus anyone ticked in Organiser → Players. The
+  database rules check it on every change, so the organiser tools can't be
+  used by anyone else — there are no PINs to leak. Organisers can edit the list
+  but not remove themselves. The same goes for the Statto (match stats only).
 - **Players** can only act for themselves: their own sign-up (and once in, only
   stay in or withdraw with the penalty), their own payment and receipt, their
   own goals/assists and rating, their own profile. Loyalty can only go *down*

@@ -1,5 +1,6 @@
 // One-off (and safe to re-run): lock the database down.
-//   1. meta/admins lists the organisers and the Statto (by Google email).
+//   1. meta/admins lists the first organiser(s) and Statto by Google email
+//      (more are added later on the site, by account; re-running keeps those).
 //   2. The security rules in firestore.rules are published.
 //   3. Emails, ability ratings and push tokens move from the public player
 //      records into playerPrivate/{id}; uids/{uid} links each signed-in
@@ -26,7 +27,16 @@ console.log(`Organisers: ${organisers.join(', ')}`);
 console.log(`Statto: ${stattos.join(', ') || '(none — organisers can do the Statto\'s job)'}`);
 
 // 1. The organiser list (Admin SDK only; the rules read it).
-if (!dryRun) await db.doc('meta/admins').set({ emails: organisers, stattos, updatedAt: new Date().toISOString() });
+// Merge, so anyone already made an organiser on the site stays one.
+if (!dryRun) {
+  const cur = (await db.doc('meta/admins').get()).data() || {};
+  await db.doc('meta/admins').set({
+    emails: [...new Set([...(cur.emails || []), ...organisers])],
+    stattos: [...new Set([...(cur.stattos || []), ...stattos])],
+    uids: cur.uids || [], stattoUids: cur.stattoUids || [],
+    updatedAt: new Date().toISOString()
+  });
+}
 console.log('1. ✓ Organiser list saved.');
 
 // 2. Rules first, so nothing private is exposed or locked out mid-way.

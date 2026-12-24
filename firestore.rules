@@ -10,8 +10,9 @@ rules_version = '2';
 //   • Anyone with the link can read the public side: fixtures, sign-ups,
 //     results, names and loyalty.
 //   • Organisers (and the Statto, for match stats) are whoever is listed in
-//     meta/admins — a doc only the Admin SDK can write. They must be signed in
-//     with that Google account (email verified). There are no PINs.
+//     meta/admins: by Google email (set by the setup Action) or by account
+//     (added from Organiser → Players). There are no PINs. Organisers can edit
+//     the list but not remove themselves from it.
 //   • A signed-in player can only act for themselves: their own sign-up, their
 //     own payment and receipt, their own goals/assists and rating, their own
 //     profile, and a late-withdrawal penalty on themselves. Nobody can award
@@ -29,11 +30,15 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email != null
         && request.auth.token.email_verified == true;
     }
+    // Organisers: listed by Google email (the first one, from the setup
+    // Action) or by account (made an admin from Organiser → Players).
     function isAdmin() {
-      return verifiedEmail() && request.auth.token.email.lower() in admins().get('emails', []);
+      return signedIn() && (request.auth.uid in admins().get('uids', [])
+        || (verifiedEmail() && request.auth.token.email.lower() in admins().get('emails', [])));
     }
     function isStatto() {
-      return isAdmin() || (verifiedEmail() && request.auth.token.email.lower() in admins().get('stattos', []));
+      return isAdmin() || (signedIn() && (request.auth.uid in admins().get('stattoUids', [])
+        || (verifiedEmail() && request.auth.token.email.lower() in admins().get('stattos', []))));
     }
     // The roster record (players/{id}) linked to the signed-in account.
     function ownsPlayer(pid) {
@@ -55,9 +60,15 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+    // Who's an organiser / the Statto. Organisers manage it from Organiser →
+    // Players; they can't take themselves off it, so there's always someone.
     match /meta/admins {
       allow read: if isStatto();
-      allow write: if false; // set by the "Set up security" Action
+      allow create, delete: if false; // created by the "Set up security" Action
+      allow update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['emails', 'stattos', 'uids', 'stattoUids', 'updatedAt'])
+        && (request.auth.uid in request.resource.data.get('uids', [])
+            || (verifiedEmail() && request.auth.token.email.lower() in request.resource.data.get('emails', [])));
     }
     // Organiser-only settings (the email the squad-locked alert goes to).
     match /meta/private {

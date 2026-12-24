@@ -2055,6 +2055,39 @@ function abilitiesCard() {
   </div>`;
 }
 
+// ---- organiser: who's an organiser / the Statto -------------------------------
+// Once secured: tick anyone who's signed in. They use their normal account —
+// the Organiser (or Statto) tab just opens for them. You can't untick yourself,
+// so there's always at least one organiser.
+function rolesCard() {
+  if (!roles.secured) return '';
+  const a = lastRaw && lastRaw.admins;
+  if (!a) return `<div class="card"><h2>Organisers &amp; Statto</h2><p class="hint">Loading…</p></div>`;
+  const has = (p, uidKey, emailKey) => (a[uidKey] || []).includes(p.uid) || (!!p.email && (a[emailKey] || []).includes(String(p.email).toLowerCase()));
+  const signedIn = state.roster.filter(p => p.uid).sort((x, y) => x.name.localeCompare(y.name));
+  const notYet = state.roster.filter(p => !p.uid).length;
+  const rows = signedIn.map(p => {
+    const isMe = user && p.uid === user.uid;
+    const admin = has(p, 'uids', 'emails'), statto = has(p, 'stattoUids', 'stattos');
+    return `<div class="role-row">
+      <span class="role-name">${esc(p.name)}${isMe ? ' <span class="small">(you)</span>' : ''}</span>
+      <label class="role-tick"><input type="checkbox" ${admin ? 'checked' : ''} ${isMe && admin ? 'disabled title="You can\'t remove yourself"' : ''} onchange="setRole('${p.id}','admin',this.checked)" /> Admin</label>
+      <label class="role-tick"><input type="checkbox" ${statto || admin ? 'checked' : ''} ${admin ? 'disabled title="Admins can do the Statto\'s job too"' : ''} onchange="setRole('${p.id}','statto',this.checked)" /> Statto</label>
+    </div>`;
+  }).join('');
+  return `<div class="card">
+    <h2>${ICON('icon-lock', 'head-ico')}Organisers &amp; Statto</h2>
+    <p class="hint">Tick who can use the Organiser tab (Admin) or just the match stats (Statto). They sign in with their usual account — no separate login. You can't untick yourself, so there's always an organiser.</p>
+    <div class="role-list">${rows || '<div class="empty">Nobody has signed in yet.</div>'}</div>
+    ${notYet ? `<p class="small">${notYet} player${notYet === 1 ? ' hasn\'t' : 's haven\'t'} signed in yet — they'll appear here once they do.</p>` : ''}
+  </div>`;
+}
+window.setRole = async (playerId, role, on) => {
+  const name = state.playersById[playerId]?.name || 'They';
+  try { await db.setRole(playerId, role, on); toast(`${name} ${on ? 'is now' : 'is no longer'} ${role === 'admin' ? 'an organiser' : 'the Statto'} — it takes effect next time they open the site`); }
+  catch (e) { toast(/permission/i.test(e.message || '') ? 'You can\'t remove yourself' : e.message, true); render(); }
+};
+
 // ---- organiser: ratings (private) ------------------------------------------
 function ratingsCard() {
   const rows = state.roster.map(p => {
@@ -2347,7 +2380,7 @@ function roleGate(title, blurb, who) {
       <h2>${ICON('icon-lock', 'head-ico')}${title}</h2>
       <p class="hint">${blurb}</p>
       ${signedIn
-        ? `<p class="hint">You're signed in as <b>${esc(user.email || 'this account')}</b>, which isn't set up as ${who}. If that's wrong, the organiser can add your email by running <i>Set up security</i> again on GitHub.</p>`
+        ? `<p class="hint">You're signed in as <b>${esc(user.email || 'this account')}</b>, which isn't set up as ${who}. If that's wrong, ask an organiser to tick you in Organiser → Players, then reopen the site.</p>`
         : `<p class="hint">Sign in with the Google account that's set up as ${who}.</p>
            <button class="btn-primary" onclick="signIn('google')">Sign in with Google</button>`}
     </div>`;
@@ -2459,6 +2492,7 @@ function adminScreen() {
       <label class="field mt">Add a player</label><input id="newPlayer" placeholder="Name" />
       <button class="btn-ghost" onclick="addPlayer()">Add to roster</button>
     </div>
+    ${rolesCard()}
     ${accountsCard()}
     ${ratingsCard()}
     ${abilitiesCard()}
@@ -2540,7 +2574,7 @@ function adminScreen() {
         </div>
         <p class="small">Find the pitch on Google Maps, right-click it → the numbers at the top are latitude, longitude. Leave blank to hide weather. Free, no API key (Open-Meteo).</p>
         ${roles.secured
-          ? `<p class="small">Organiser and Statto access is by Google account — no PINs. To change who's who, run <i>Set up security</i> on GitHub (Actions tab).</p>`
+          ? `<p class="small">Organiser and Statto access is by account — no PINs. Change who's who in Players → <i>Organisers &amp; Statto</i>.</p>`
           : `<label class="field">New admin PIN (leave blank to keep)</label><input id="cPin" type="password" inputmode="numeric" placeholder="••••" />
         <label class="field">Statto PIN — for the stats-keeper (leave blank to keep)</label><input id="cStatto" type="password" inputmode="numeric" placeholder="••••" />`}
       </details>
