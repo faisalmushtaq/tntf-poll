@@ -1800,3 +1800,23 @@ export function gamesOfFormat(games = [], format = 'all') {
   if (!format || format === 'all') return games || [];
   return (games || []).filter(g => gameFormat(g) === format);
 }
+
+// --- seasons (calendar years) for the Performances page ------------------------
+// A game's season is the calendar year it kicked off in (or its recorded date).
+export function gameYear(g) {
+  if (!g) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(g.date || '')) return Number(g.date.slice(0, 4));
+  const d = new Date(g.kickoffAt || g.completedAt || NaN);
+  return Number.isNaN(d.getTime()) ? null : d.getUTCFullYear();
+}
+export function gamesOfYear(games = [], year = 'all') {
+  if (!year || year === 'all') return games || [];
+  return (games || []).filter(g => gameYear(g) === Number(year));
+}
+// Years that have played games, newest first — always including this year so
+// it can be the default even before its first game.
+export function seasonYears(games = [], now = new Date()) {
+  const ys = new Set([now.getFullYear()]);
+  for (const g of games || []) if (g && g.status === 'completed') { const y = gameYear(g); if (y) ys.add(y); }
+  return [...ys].sort((a, b) => b - a);
+}

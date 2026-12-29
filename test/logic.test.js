@@ -1419,4 +1419,13 @@ console.log('\n5-a-side vs 7/8-a-side');
   ok('filter by format', logic.gamesOfFormat(games, '5').length === 1 && logic.gamesOfFormat(games, '7-8').length === 2 && logic.gamesOfFormat(games, 'all').length === 4);
 }
 
+console.log('\nSeasons');
+{
+  const g = (k, extra = {}) => ({ status: 'completed', kickoffAt: k, ...extra });
+  const games = [g('2025-12-30T20:00:00Z'), g('2026-01-06T20:00:00Z'), g('2026-12-22T20:00:00Z'), { status: 'completed', date: '2025-02-02' }, { status: 'open', kickoffAt: '2027-01-05T20:00:00Z' }];
+  ok('a game\'s season is its calendar year', logic.gameYear(games[0]) === 2025 && logic.gameYear(games[2]) === 2026 && logic.gameYear(games[3]) === 2025 && logic.gameYear({}) === null);
+  ok('filter by year', logic.gamesOfYear(games, 2026).length === 2 && logic.gamesOfYear(games, 2025).length === 2 && logic.gamesOfYear(games, 'all').length === 5);
+  ok('years with played games, newest first, always including this year', logic.seasonYears(games, new Date('2027-01-02')).join() === '2027,2026,2025');
+}
+
 console.log(`\n${pass} checks passed ✅`);

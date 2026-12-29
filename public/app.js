@@ -1253,7 +1253,7 @@ window.pickChem = id => { chemPick = chemPick === id ? null : id; render(); };
 function performancesScreen() {
   if (history === null) { ensureHistory(); return `<div class="card"><h2>Performances</h2><p class="hint">Loading…</p></div>`; }
   const { key, dir } = perfSort;
-  const idx = getFormatIndex(statsFormat);
+  const idx = getPerfIndex(perfYear, statsFormat);
   const entries = state.roster.map(p => ({ p, perf: idx.players[p.id]?.performance || {} }))
     .filter(e => e.perf.appearances > 0 || e.perf.games > 0 || e.perf.ratingGames > 0 || e.perf.motm > 0 || e.perf.og > 0);
   entries.sort((a, b) => {
@@ -1274,8 +1274,9 @@ function performancesScreen() {
   const th = (k, label, cls, attrs = '') => `<th class="${cls} sortable${key === k ? ' active' : ''}" ${attrs} onclick="sortPerf('${k}')">${label}${arrow(k)}</th>`;
   return `<div class="card">
     <h2>Performances</h2>
-    <p class="hint">Games played (GP) plus individual match stats — goals, assists and more. Realistically it's mostly goals each week; the rest when someone's counting. <b>Tap a heading to sort.</b> Swipe sideways for every column.</p>
-    ${formatSwitch()}
+    <p class="hint">Games played (GP) plus individual match stats — goals, assists and more. Realistically it's mostly goals each week; the rest when someone's counting. Shows this year by default — it starts afresh each January — or pick an earlier year or <b>All time</b>. <b>Tap a heading to sort.</b> Swipe sideways for every column.</p>
+    ${seasonSwitch()}
+    ${formatSwitch(perfYear)}
     ${entries.length ? `<div class="table-scroll">
       <table class="stats-table">
         <thead><tr>
@@ -1285,7 +1286,9 @@ function performancesScreen() {
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
-    </div>` : '<p class="hint">No performance stats recorded yet. The Statto can add them from the Statto page.</p>'}
+    </div>` : (perfYear !== 'all'
+      ? `<p class="hint">No games in ${perfYear}${statsFormat !== 'all' ? ` (${statsFormat === '5' ? '5-a-side' : '7 & 8-a-side'})` : ''} yet — the stats start afresh each January. Tap an earlier year or <b>All time</b> above.</p>`
+      : '<p class="hint">No performance stats recorded yet. The Statto can add them from the Statto page.</p>')}
   </div>`;
 }
 
@@ -3092,11 +3095,34 @@ function getFormatIndex(format) {
   if (!formatIndexes.has(format)) formatIndexes.set(format, logic.buildStatsIndex(logic.gamesOfFormat(history, format), state.playersById));
   return formatIndexes.get(format);
 }
+// Performances by season: this calendar year by default (a fresh start each
+// January), any earlier year, or all time. Not remembered — it always opens on
+// the current year.
+let perfYear = new Date().getFullYear();
+const perfIndexes = new Map(); let perfIndexesFor = null;
+function getPerfIndex(year, format) {
+  if (year === 'all') return getFormatIndex(format);
+  if (!history || !state) return null;
+  if (perfIndexesFor !== history) { perfIndexes.clear(); perfIndexesFor = history; }
+  const key = `${year}|${format}`;
+  if (!perfIndexes.has(key)) perfIndexes.set(key, logic.buildStatsIndex(logic.gamesOfFormat(logic.gamesOfYear(history, year), format), state.playersById));
+  return perfIndexes.get(key);
+}
+window.setPerfYear = y => { perfYear = y === 'all' ? 'all' : Number(y); render(); };
+function seasonSwitch() {
+  const played = (history || []).filter(g => g.status === 'completed');
+  const years = logic.seasonYears(played);
+  const n = y => logic.gamesOfFormat(logic.gamesOfYear(played, y), statsFormat).length;
+  return `<div class="aside-row fmt-switch season-switch" role="tablist" aria-label="Season">${[...years, 'all'].map(y =>
+    `<button type="button" role="tab" aria-selected="${perfYear === y}" class="aside-btn${perfYear === y ? ' on' : ''}" onclick="setPerfYear('${y}')">${y === 'all' ? 'All time' : y} <span class="fmt-n">${n(y)}</span></button>`).join('')}</div>`;
+}
+
 // Which format the Table and Performances show — remembered on this device.
 let statsFormat = (() => { try { const v = localStorage.getItem('tntf.statsFormat'); return logic.GAME_FORMATS.some(([k]) => k === v) ? v : 'all'; } catch { return 'all'; } })();
 window.setStatsFormat = f => { statsFormat = f; try { localStorage.setItem('tntf.statsFormat', f); } catch { /* fine */ } render(); };
-function formatSwitch() {
-  const counts = Object.fromEntries(logic.GAME_FORMATS.map(([k]) => [k, logic.gamesOfFormat((history || []).filter(g => g.status === 'completed'), k).length]));
+function formatSwitch(year = 'all') {
+  const played = logic.gamesOfYear((history || []).filter(g => g.status === 'completed'), year);
+  const counts = Object.fromEntries(logic.GAME_FORMATS.map(([k]) => [k, logic.gamesOfFormat(played, k).length]));
   return `<div class="aside-row fmt-switch" role="tablist" aria-label="Which games">${logic.GAME_FORMATS.map(([k, l]) =>
     `<button type="button" role="tab" aria-selected="${statsFormat === k}" class="aside-btn${statsFormat === k ? ' on' : ''}" onclick="setStatsFormat('${k}')">${l} <span class="fmt-n">${counts[k]}</span></button>`).join('')}</div>`;
 }
