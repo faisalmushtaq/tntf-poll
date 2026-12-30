@@ -980,6 +980,7 @@ export const NOTIFY_KINDS = [
   { key: 'cancellation', label: 'No game this week',                    who: 'Everyone' },
   { key: 'short',        label: 'We\'re short — call-out',               who: 'Everyone not signed up' },
   { key: 'pay-reminder', label: 'Payment reminder (day after)',          who: 'Players who haven\'t paid' },
+  { key: 'rate-nudge',   label: 'Rate your game (after the result)',     who: 'Players who haven\'t rated' },
   { key: 'squad-locked', label: 'Squad locked (to you)',                who: 'Organiser' }
 ];
 export function notifyChannelsFor(config, kind) {
@@ -1819,4 +1820,45 @@ export function seasonYears(games = [], now = new Date()) {
   const ys = new Set([now.getFullYear()]);
   for (const g of games || []) if (g && g.status === 'completed') { const y = gameYear(g); if (y) ys.add(y); }
   return [...ys].sort((a, b) => b - a);
+}
+
+// --- after the game: rate yourself, log your goals --------------------------------
+// The game a player should be asked about: their most recent played game
+// (kicked off in the last POST_GAME_DAYS), on the team sheet, that they haven't
+// rated or logged goals for, and haven't chosen to skip.
+export const POST_GAME_DAYS = 7;
+export function postGamePrompt(games = [], playerId, skipped = {}, now = new Date()) {
+  if (!playerId) return null;
+  const from = asTime(now) - POST_GAME_DAYS * 86400000;
+  const mine = selfStatGames(games, playerId).filter(g => {
+    const t = new Date(g.kickoffAt || (g.date ? `${g.date}T20:00:00Z` : g.completedAt || 0)).getTime();
+    return Number.isFinite(t) && t >= from && t <= asTime(now);
+  });
+  const g = mine[0];
+  if (!g || (skipped && skipped[g.id])) return null;
+  const rated = g.selfRatings && Number(g.selfRatings[playerId]) > 0;
+  const logged = g.selfStats && g.selfStats[playerId];
+  return rated || logged ? null : g;
+}
+// When to nudge people to rate: once the result is in, once per game, within
+// two days of kick-off, and not at night (08:00–22:00 club time).
+export function rateNudgeDue(game, now = new Date(), sentGameId = null, config = {}) {
+  if (!game || !game.id || game.status !== 'completed' || game.id === sentGameId) return false;
+  const k = new Date(game.kickoffAt).getTime();
+  if (!Number.isFinite(k) || asTime(now) < k || asTime(now) > k + 2 * 86400000) return false;
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: clubTimeZone(withDefaults(config)), hour: 'numeric', hourCycle: 'h23' }).format(now));
+  return hour >= 8 && hour < 22;
+}
+export function rateNudgeTargets(game, playersById = {}) {
+  const sheet = game && game.teams ? [...new Set([...(game.teams.bibs || []), ...(game.teams.nonbibs || [])])] : [];
+  return sheet.filter(id => playersById[id] && !playersById[id].guest
+    && !(game.selfRatings && Number(game.selfRatings[id]) > 0) && !(game.selfStats && game.selfStats[id]));
+}
+export function rateNudgeMessage(game = {}) {
+  const label = game.dateLabel || 'this week';
+  return {
+    title: `⭐ Rate your game — ${label}`,
+    heading: 'How did you play?',
+    body: `The result's in for ${label}. Open the app to give yourself a star rating and log your goals and assists — it takes ten seconds and keeps the stats and the score right.`
+  };
 }

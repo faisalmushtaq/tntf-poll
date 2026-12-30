@@ -2893,7 +2893,98 @@ function render() {
   const screen = SCREENS[tab] || weekScreen;
   $app.innerHTML = offlineBanner() + demoBanner() + `<main>${screen()}</main>` + proofModal();
   maybeAutoWrapped();
+  maybePostGame();
 }
+
+// ---- after the game: rate yourself and log your goals -------------------------
+// Uber-style: next time someone who played opens the app after the result's in,
+// a sheet asks for a star rating plus goals and assists, saved in one tap.
+// Skipping takes a second "are you sure?". Saved goals feed the score and stats
+// exactly as from My games.
+let postGame = null; // { game, rating, g, a, confirmSkip, saving }
+let postGameShown = new Set(); // asked about this visit (don't re-pop after closing)
+const postGameSkipKey = (pid, gid) => `tntf.postGameSkip.${pid}.${gid}`;
+function maybePostGame() {
+  if (postGame || wrapped || !state?.me || !history || tab === 'admin' || tab === 'statto') return;
+  const me = state.me;
+  const g = logic.postGamePrompt(history, me.id, me.postGameSkipped || {});
+  if (!g || postGameShown.has(g.id) || lsGet(postGameSkipKey(me.id, g.id))) return;
+  postGameShown.add(g.id);
+  const line = logic.playerLine(g, me.id);
+  postGame = { game: g, rating: 0, g: line.g || 0, a: line.a || 0, official: line.source === 'official', confirmSkip: false, saving: false };
+  renderPostGame();
+}
+function renderPostGame() {
+  let el = document.getElementById('postgame');
+  if (!postGame) { if (el) el.remove(); document.body.classList.remove('pg-open'); return; }
+  // Build the overlay and sheet once (so the slide-up plays only on opening),
+  // then just refresh what's inside on each tap.
+  if (!el) {
+    el = document.createElement('div'); el.id = 'postgame'; el.className = 'pg-wrap';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Rate your game');
+    el.innerHTML = '<div class="pg-sheet"></div>';
+    document.body.appendChild(el);
+  }
+  document.body.classList.add('pg-open');
+  const { game: g, rating, confirmSkip, saving } = postGame;
+  const me = state.me.id;
+  const side = (g.teams.bibs || []).includes(me) ? 'bibs' : 'nonbibs';
+  const b = g.scores?.bibs, n = g.scores?.nonbibs;
+  const hasScore = Number.isFinite(Number(b)) && Number.isFinite(Number(n));
+  const mine = side === 'bibs' ? b : n, theirs = side === 'bibs' ? n : b;
+  const res = hasScore ? (mine > theirs ? 'You won' : mine < theirs ? 'You lost' : 'A draw') : '';
+  const step = (key, label) => `<div class="pg-step"><span class="pg-step-l">${label}</span>
+      <button type="button" class="pg-btn" aria-label="One fewer ${label.toLowerCase()}" onclick="pgStep('${key}',-1)" ${postGame[key] <= 0 ? 'disabled' : ''}>−</button>
+      <span class="pg-num" aria-live="polite">${postGame[key]}</span>
+      <button type="button" class="pg-btn" aria-label="One more ${label.toLowerCase().replace(/s$/, '')}" onclick="pgStep('${key}',1)">+</button></div>`;
+  el.querySelector('.pg-sheet').innerHTML = `${confirmSkip ? `
+      <h2>Skip rating this game?</h2>
+      <p class="hint">Your rating and goals keep the stats — and the score — right, and it only takes a few seconds. If you skip, we won't ask about this game again (you can still add them later under You → My games).</p>
+      <div class="pg-actions">
+        <button type="button" class="btn-primary" onclick="pgBack()">Go back and rate</button>
+        <button type="button" class="btn-ghost" onclick="pgSkipConfirmed()">Yes, skip this game</button>
+      </div>` : `
+      <div class="pg-kicker">${esc(gameLabel(g))}</div>
+      <h2>How did you play?</h2>
+      ${hasScore ? `<p class="hint pg-score">${res} · Bibs ${b}–${n} Non-bibs · you were ${side === 'bibs' ? 'Bibs' : 'Non-bibs'}</p>` : ''}
+      <div class="pg-stars" role="radiogroup" aria-label="Your rating">${[1, 2, 3, 4, 5].map(i =>
+        `<button type="button" role="radio" aria-checked="${rating === i}" aria-label="${i} star${i > 1 ? 's' : ''}" class="pg-star${i <= rating ? ' on' : ''}" onclick="pgRate(${i})">★</button>`).join('')}</div>
+      <p class="small pg-hint">${rating ? ['', 'Tough night', 'Not my best', 'Decent', 'Good game', 'Top game'][rating] : 'Tap a star'}</p>
+      ${step('g', 'Goals')}
+      ${step('a', 'Assists')}
+      ${postGame.official ? '<p class="small">The Statto has logged your goals for this game — theirs count if they differ.</p>' : ''}
+      <div class="pg-actions">
+        <button type="button" class="btn-primary" onclick="pgSave()" ${!rating || saving ? 'disabled' : ''}>${saving ? 'Saving…' : rating ? 'Save' : 'Pick a star rating to save'}</button>
+        <button type="button" class="pg-skip" onclick="pgSkip()">Skip</button>
+      </div>`}`;
+}
+window.pgRate = i => { if (!postGame) return; postGame.rating = postGame.rating === i ? 0 : i; renderPostGame(); };
+window.pgStep = (key, d) => { if (!postGame) return; postGame[key] = logic.cleanSelfStat(postGame[key] + d); renderPostGame(); };
+window.pgSkip = () => { if (!postGame) return; postGame.confirmSkip = true; renderPostGame(); };
+window.pgBack = () => { if (!postGame) return; postGame.confirmSkip = false; renderPostGame(); };
+window.pgSkipConfirmed = async () => {
+  if (!postGame) return;
+  const gid = postGame.game.id, pid = state.me.id;
+  lsSet(postGameSkipKey(pid, gid), '1');
+  postGame = null; renderPostGame();
+  db.setPostGameSkipped(pid, gid).catch(() => {});
+  toast('Skipped — you can still add it under You → My games');
+};
+window.pgSave = async () => {
+  if (!postGame || !postGame.rating || postGame.saving) return;
+  const { game, rating, g: goals, a: assists } = postGame;
+  postGame.saving = true; renderPostGame();
+  try {
+    await db.setSelfRating(game.id, state.me.id, rating);
+    const written = await db.saveSelfStats(game.id, state.me.id, { g: goals, a: assists });
+    const h = (history || []).find(x => x.id === game.id);
+    if (h) { Object.assign(h, written); h.selfRatings = { ...(h.selfRatings || {}), [state.me.id]: rating }; }
+    history = history.slice();
+    postGame = null; renderPostGame(); render();
+    toast(`Thanks — ${rating}★${goals ? `, ${goals} goal${goals === 1 ? '' : 's'}` : ''}${assists ? `, ${assists} assist${assists === 1 ? '' : 's'}` : ''} saved`);
+  } catch (e) { postGame.saving = false; renderPostGame(); toast(e.message, true); }
+};
+document.addEventListener('keydown', e => { if (postGame && e.key === 'Escape') window.pgSkip(); });
 
 // ---- TNTF Wrapped ------------------------------------------------------------
 // A Spotify-style story of each player's year: full-screen slides that move on
@@ -3008,7 +3099,7 @@ function renderWrapped() {
   if (!last) wrapped.timer = setTimeout(() => window.wrappedGo(wrapped.i + 1), WRAPPED_SLIDE_MS);
 }
 window.wrappedGo = i => { if (!wrapped) return; wrapped.i = Math.max(0, Math.min(wrapped.slides.length - 1, i)); renderWrapped(); };
-window.closeWrapped = () => { if (wrapped) clearTimeout(wrapped.timer); wrapped = null; renderWrapped(); };
+window.closeWrapped = () => { if (wrapped) clearTimeout(wrapped.timer); wrapped = null; renderWrapped(); maybePostGame(); };
 window.openWrapped = year => { if (history === null) { ensureHistory(); return toast('Loading your year — tap again in a moment'); } openWrapped(year); };
 window.shareWrapped = async () => {
   if (!wrapped) return;

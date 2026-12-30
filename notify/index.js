@@ -206,7 +206,7 @@ async function main() {
   const gapMinutes = lastRunAt ? Math.round((runAt - lastRunAt) / 60000) : null;
   const runGaps = [...(Array.isArray(notify.runGaps) ? notify.runGaps : [])];
   if (gapMinutes > 0) runGaps.push(gapMinutes);
-  const runStats = { lastRunAt: runAt.toISOString(), runGaps: runGaps.slice(-RUN_GAP_SAMPLES), lastProofPurgeAt: notify.lastProofPurgeAt || null, payReminderGameId: notify.payReminderGameId || null };
+  const runStats = { lastRunAt: runAt.toISOString(), runGaps: runGaps.slice(-RUN_GAP_SAMPLES), lastProofPurgeAt: notify.lastProofPurgeAt || null, payReminderGameId: notify.payReminderGameId || null, rateNudgeGameId: notify.rateNudgeGameId || null };
   const nextRunMinutes = logic.nextRunEstimateMinutes(runStats.runGaps, CRON_INTERVAL_MINUTES);
   console.log(gapMinutes == null
     ? `First recorded run; assuming up to ${nextRunMinutes} min until the next one.`
@@ -255,6 +255,13 @@ async function main() {
   if (game && logic.payReminderDue({ id: gameId, ...game }, runAt, runStats.payReminderGameId)) {
     try { await sendPayReminders(config, { id: gameId, ...game }, getPlayers); runStats.payReminderGameId = gameId; }
     catch (e) { console.error('Payment reminders failed (will retry next run):', e.message); }
+  }
+
+  // Once the result's in: nudge everyone who played to rate their game and log
+  // their goals (once, by day).
+  if (game && logic.rateNudgeDue({ id: gameId, ...game }, runAt, runStats.rateNudgeGameId, config)) {
+    try { await sendRateNudges(config, { id: gameId, ...game }, getPlayers); runStats.rateNudgeGameId = gameId; }
+    catch (e) { console.error('Rating nudges failed (will retry next run):', e.message); }
   }
 
   // No open game → reset the marker so the next open triggers a fresh alert.
@@ -435,6 +442,17 @@ async function sendPayReminders(config, game, getPlayers) {
   const msg = logic.payReminderMessage(game, config, sheet || Number(game.capacity) || 0);
   console.log(`Payment reminders: ${targets.length} player(s) still to pay for ${game.dateLabel || game.id}.`);
   for (const id of targets) await send(players[id], { kind: 'pay-reminder', ...msg });
+}
+
+// "Rate your game" to each player on the sheet who hasn't rated or logged goals.
+async function sendRateNudges(config, game, getPlayers) {
+  const ch = logic.notifyChannelsFor(config, 'rate-nudge');
+  if (!ch.email && !ch.push) { console.log('Rating nudges are switched off in Settings.'); return; }
+  const players = await getPlayers();
+  const targets = logic.rateNudgeTargets(game, players);
+  const msg = logic.rateNudgeMessage(game);
+  console.log(`Rating nudges: ${targets.length} player(s) for ${game.dateLabel || game.id}.`);
+  for (const id of targets) await send(players[id], { kind: 'rate-nudge', ...msg });
 }
 
 // Email + push the finalised squad to the organiser.

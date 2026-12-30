@@ -44,6 +44,12 @@ you exactly where you were.
   posting screenshots in the group chat. You can view or remove it afterwards,
   and it's deleted automatically after 30 days. "Paid another way" is still
   there for cash.
+  **After each game**, everyone who played gets an Uber-style sheet the next
+  time they open the app: five stars plus goals and assists, saved in one tap
+  (their goals feed the score and stats as from My games). Skipping needs a
+  second "are you sure?", and then that game isn't asked about again. When the
+  result's in, a "Rate your game" email/push nudges them too (by day only;
+  switch it off in Settings → Notifications).
   Anyone who played and still hasn't paid gets **one reminder** (email/push)
   around midday the day after the game, with their share of the pitch; switch
   it off in Settings → Notifications. Once you're in the squad there's an
