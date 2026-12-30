@@ -691,3 +691,26 @@ body.w-open { overflow: hidden; }
 .fmt-switch { margin: 6px 0 10px; }
 .fmt-switch .aside-btn { padding: 7px 12px; font-size: 14px; }
 .fmt-n { opacity: .6; font-size: 12px; margin-left: 2px; }
+
+/* After the game: the rate-yourself sheet */
+body.pg-open { overflow: hidden; }
+.pg-wrap { position: fixed; inset: 0; z-index: 900; background: rgba(23, 22, 20, .55); display: flex; align-items: flex-end; justify-content: center; animation: pg-fade .2s ease-out; }
+.pg-sheet { background: var(--card); width: 100%; max-width: 520px; border-radius: 20px 20px 0 0; padding: 22px 22px max(22px, env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgba(0,0,0,.18); animation: pg-up .28s ease-out; }
+.pg-sheet h2 { margin: 2px 0 6px; }
+.pg-kicker { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.pg-score { margin: 0 0 6px; }
+.pg-stars { display: flex; justify-content: center; gap: 6px; margin: 10px 0 2px; }
+.pg-star { width: auto; flex: none; background: none; border: none; padding: 2px 4px; font-size: 46px; line-height: 1; color: #d9d4c7; cursor: pointer; transition: transform .1s; }
+.pg-star.on { color: #c99a2e; }
+.pg-star:active { transform: scale(1.15); }
+.pg-hint { text-align: center; margin: 0 0 12px; min-height: 1.4em; }
+.pg-step { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-2); }
+.pg-step-l { flex: 1; font-size: 17px; color: var(--ink); }
+.pg-btn { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 1px solid var(--field-line); background: var(--card); font-size: 22px; line-height: 1; color: var(--ink); padding: 0; }
+.pg-btn:disabled { opacity: .35; }
+.pg-num { min-width: 28px; text-align: center; font-size: 22px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pg-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.pg-skip { width: auto; align-self: center; background: none; border: none; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; font-size: 15px; padding: 6px; }
+@keyframes pg-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes pg-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pg-wrap, .pg-sheet { animation: none; } }

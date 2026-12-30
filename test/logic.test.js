@@ -1428,4 +1428,25 @@ console.log('\nSeasons');
   ok('years with played games, newest first, always including this year', logic.seasonYears(games, new Date('2027-01-02')).join() === '2027,2026,2025');
 }
 
+console.log('\nAfter the game: rate yourself');
+{
+  const now = new Date('2026-12-30T12:00:00Z');
+  const g = (id, k, extra = {}) => ({ id, status: 'completed', kickoffAt: k, teams: { bibs: ['me', 'b'], nonbibs: ['c'] }, ...extra });
+  const games = [g('old', '2026-12-15T20:00:00Z'), g('last', '2026-12-29T20:00:00Z'), { id: 'open', status: 'open', kickoffAt: '2027-01-05T20:00:00Z', teams: { bibs: ['me'], nonbibs: [] } }];
+  ok('asks about their latest played game', logic.postGamePrompt(games, 'me', {}, now).id === 'last');
+  ok('not if they weren\'t on the team sheet', logic.postGamePrompt(games, 'zz', {}, now) === null);
+  ok('not once they\'ve rated', logic.postGamePrompt([g('last', '2026-12-29T20:00:00Z', { selfRatings: { me: 4 } })], 'me', {}, now) === null);
+  ok('not once they\'ve logged goals', logic.postGamePrompt([g('last', '2026-12-29T20:00:00Z', { selfStats: { me: { g: 0, a: 0 } } })], 'me', {}, now) === null);
+  ok('not if they skipped it', logic.postGamePrompt(games, 'me', { last: true }, now) === null);
+  ok('only the latest — an older unrated game isn\'t asked about after skipping', logic.postGamePrompt(games, 'me', { last: true }, now) === null);
+  ok('not after a week', logic.postGamePrompt(games, 'me', {}, new Date('2027-01-08T12:00:00Z')) === null);
+  const done = g('last', '2026-12-29T20:00:00Z', { selfRatings: { b: 3 } });
+  ok('nudge: once the result is in, by day', logic.rateNudgeDue(done, new Date('2026-12-29T21:30:00Z'), null, { timeZone: 'Europe/London' }));
+  ok('…not at night', !logic.rateNudgeDue(done, new Date('2026-12-29T23:30:00Z'), null, { timeZone: 'Europe/London' }));
+  ok('…not twice, not before the result, not days later', !logic.rateNudgeDue(done, new Date('2026-12-30T10:00:00Z'), 'last') && !logic.rateNudgeDue({ ...done, status: 'locked' }, new Date('2026-12-30T10:00:00Z')) && !logic.rateNudgeDue(done, new Date('2027-01-02T10:00:00Z')));
+  const players = { me: { id: 'me' }, b: { id: 'b' }, c: { id: 'c', guest: true } };
+  ok('nudge goes to those who haven\'t rated (no guests)', logic.rateNudgeTargets(done, players).join() === 'me');
+  ok('it has its own notification setting', logic.NOTIFY_KINDS.some(k => k.key === 'rate-nudge'));
+}
+
 console.log(`\n${pass} checks passed ✅`);

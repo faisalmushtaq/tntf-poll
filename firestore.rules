@@ -95,7 +95,7 @@ service cloud.firestore {
         && request.resource.data.name is string && request.resource.data.name.size() <= 60);
       allow update: if isAdmin() || (
         signedIn() && resource.data.get('uid', null) == request.auth.uid
-        && changed().hasOnly(['name', 'photoData', 'photoHidden', 'photoURL', 'profileUpdatedAt', 'formatPref', 'wrappedSeen', 'loyalty', 'dropouts'])
+        && changed().hasOnly(['name', 'photoData', 'photoHidden', 'photoURL', 'profileUpdatedAt', 'formatPref', 'wrappedSeen', 'postGameSkipped', 'loyalty', 'dropouts'])
         && (!('name' in changed()) || (request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60))
         && (!('photoData' in changed()) || request.resource.data.photoData == null || (request.resource.data.photoData is string && request.resource.data.photoData.size() < 400000))
         // Loyalty only ever goes down (a late-withdrawal penalty), and only

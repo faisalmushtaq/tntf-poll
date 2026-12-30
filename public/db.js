@@ -203,6 +203,7 @@ function createLocalDB() {
     refreshAccess() {},
     async ensureUidLink() {},
     async setWrappedSeen(id, year) { const p = db.players[id]; if (p) { p.wrappedSeen = { ...(p.wrappedSeen || {}), [year]: true }; persist(); } },
+    async setPostGameSkipped(id, gameId) { const p = db.players[id]; if (p) { p.postGameSkipped = { ...(p.postGameSkipped || {}), [gameId]: true }; persist(); } },
 
     async upsertPlayer(name) {
       const clean = String(name || '').trim();
@@ -769,6 +770,8 @@ async function createFirestoreDB() {
     // Wrapped has been seen this year — on the player record, so it's once per
     // person rather than once per phone.
     async setWrappedSeen(id, year) { await setDoc(doc(playersCol, id), { wrappedSeen: { [year]: true } }, { merge: true }); },
+    // They chose not to rate this game — don't ask again (on any device).
+    async setPostGameSkipped(id, gameId) { await setDoc(doc(playersCol, id), { postGameSkipped: { [gameId]: true } }, { merge: true }); },
 
     async upsertPlayer(name) {
       const clean = String(name || '').trim(); if (!clean) throw new Error('Name required');
